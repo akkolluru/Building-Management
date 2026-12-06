@@ -10,6 +10,9 @@ build/
 out/
 .expo/
 coverage/
+.playwright-results/
+playwright-report/
+test-results/
 *.tsbuildinfo
 next-env.d.ts
 

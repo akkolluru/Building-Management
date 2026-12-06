@@ -1,8 +1,13 @@
-export default function HomePage() {
-  return (
-    <main>
-      <h1>Building Maintenance &amp; Cash Ledger</h1>
-      <p>Web administration and member ledger portal.</p>
-    </main>
-  );
+import { redirect } from 'next/navigation';
+import { getCurrentUserSession, getRoleHomePath } from '@/lib/auth/session';
+
+export const dynamic = 'force-dynamic';
+
+export default async function HomePage(): Promise<never> {
+  const session = await getCurrentUserSession();
+  if (session.status === 'anon') {
+    redirect('/login');
+  }
+
+  redirect(getRoleHomePath(session.profile.role));
 }

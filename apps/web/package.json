@@ -8,8 +8,9 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "next typegen && tsc -p tsconfig.json --noEmit",
-    "lint": "eslint src test next.config.ts vitest.config.ts",
-    "test": "vitest run"
+    "lint": "eslint src test e2e next.config.ts vitest.config.ts playwright.config.ts",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@repo/shared": "workspace:*",
@@ -22,6 +23,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "vitest": "^5.1.2"
