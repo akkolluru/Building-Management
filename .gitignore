@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build & Cache
+.turbo/
+dist/
+build/
+.next/
+out/
+.expo/
+coverage/
+*.tsbuildinfo
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Supabase Local
+supabase/.temp/
+supabase/.branches/
+
+# OS & Editors & Agent Metadata
+.agents/
+.DS_Store
+*.log
