@@ -1,0 +1,201 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { mockCreateClient, mockCreateAnonClient } = vi.hoisted(() => ({
+  mockCreateClient: vi.fn(),
+  mockCreateAnonClient: vi.fn(),
+}));
+
+vi.mock('@supabase/supabase-js', () => ({
+  createClient: mockCreateClient,
+}));
+
+vi.mock('@/lib/env', () => ({
+  getPublicSupabaseEnv: () => ({
+    url: 'http://127.0.0.1:54321',
+    anonKey: 'anon-key',
+  }),
+}));
+
+vi.mock('@/lib/server-env', () => ({
+  getServiceRoleKey: () => 'service-role-key',
+}));
+
+vi.mock('@/lib/supabase/clients', () => ({
+  createAnonClient: mockCreateAnonClient,
+  noStoreFetch: fetch,
+}));
+
+import { adminRevokeGlobalSignOut } from '@/lib/supabase/service-role';
+
+const TARGET_USER_ID = '22222222-2222-2222-2222-222222222222';
+const OTHER_USER_ID = '33333333-3333-3333-3333-333333333333';
+
+describe('adminRevokeGlobalSignOut unit tests', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function setupMockClients({
+    getUserResult = { data: { user: null }, error: null } as unknown,
+    getUserByIdResult = {
+      data: {
+        user: {
+          id: TARGET_USER_ID,
+          email: 'target@example.com',
+          app_metadata: { provider: 'google', providers: ['google'] },
+        },
+      },
+      error: null,
+    } as unknown,
+    generateLinkResult = {
+      data: { properties: { hashed_token: 'hashed-magic-token' } },
+      error: null,
+    } as unknown,
+    verifyOtpResult = {
+      data: { session: { access_token: 'ephemeral-jwt' } },
+      error: null,
+    } as unknown,
+    signOutImpl = vi.fn().mockResolvedValue({ data: null, error: null }),
+    updateUserByIdResult = { data: { user: { id: TARGET_USER_ID } }, error: null } as unknown,
+  } = {}) {
+    const getUser = vi.fn().mockResolvedValue(getUserResult);
+    const getUserById = vi.fn().mockResolvedValue(getUserByIdResult);
+    const generateLink = vi.fn().mockResolvedValue(generateLinkResult);
+    const updateUserById = vi.fn().mockResolvedValue(updateUserByIdResult);
+    const verifyOtp = vi.fn().mockResolvedValue(verifyOtpResult);
+
+    mockCreateClient.mockReturnValue({
+      auth: {
+        getUser,
+        admin: {
+          getUserById,
+          generateLink,
+          signOut: signOutImpl,
+          updateUserById,
+        },
+      },
+    });
+
+    mockCreateAnonClient.mockReturnValue({
+      auth: {
+        verifyOtp,
+      },
+    });
+
+    return {
+      getUser,
+      getUserById,
+      generateLink,
+      verifyOtp,
+      signOut: signOutImpl,
+      updateUserById,
+    };
+  }
+
+  it('rejects non-UUID targetUserId before creating a service_role client', async () => {
+    await expect(adminRevokeGlobalSignOut('not-a-uuid')).rejects.toThrow(/valid UUID/);
+    expect(mockCreateClient).not.toHaveBeenCalled();
+  });
+
+  it('rejects mismatched targetUserJwtOptional without ever calling signOut', async () => {
+    const spies = setupMockClients({
+      getUserResult: {
+        data: { user: { id: OTHER_USER_ID } },
+        error: null,
+      },
+    });
+
+    await expect(adminRevokeGlobalSignOut(TARGET_USER_ID, 'other-users.jwt.token')).rejects.toThrow(
+      /does not belong to targetUserId/,
+    );
+    expect(spies.getUser).toHaveBeenCalledWith('other-users.jwt.token');
+    expect(spies.signOut).not.toHaveBeenCalled();
+    expect(spies.generateLink).not.toHaveBeenCalled();
+    expect(spies.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it('uses direct signOut when targetUserJwtOptional matches targetUserId', async () => {
+    const spies = setupMockClients({
+      getUserResult: {
+        data: { user: { id: TARGET_USER_ID } },
+        error: null,
+      },
+    });
+
+    await adminRevokeGlobalSignOut(TARGET_USER_ID, 'target-users.jwt.token');
+    expect(spies.signOut).toHaveBeenCalledTimes(1);
+    expect(spies.signOut).toHaveBeenCalledWith('target-users.jwt.token', 'global');
+    expect(spies.generateLink).not.toHaveBeenCalled();
+  });
+
+  it('restores app_metadata via finally when signOut returns an error and preserves the sign-out error', async () => {
+    const spies = setupMockClients({
+      signOutImpl: vi.fn().mockResolvedValue({
+        data: null,
+        error: { message: 'GoTrue logout failed' },
+      }),
+    });
+
+    await expect(adminRevokeGlobalSignOut(TARGET_USER_ID)).rejects.toThrow(
+      /GoTrue global sign-out failed.*GoTrue logout failed/,
+    );
+    expect(spies.signOut).toHaveBeenCalledWith('ephemeral-jwt', 'global');
+    expect(spies.updateUserById).toHaveBeenCalledTimes(1);
+    expect(spies.updateUserById).toHaveBeenCalledWith(TARGET_USER_ID, {
+      app_metadata: { provider: 'google', providers: ['google'] },
+    });
+  });
+
+  it('restores app_metadata via finally when signOut rejects/throws and preserves the thrown error', async () => {
+    const spies = setupMockClients({
+      signOutImpl: vi.fn().mockRejectedValue(new Error('Network socket hang up')),
+    });
+
+    await expect(adminRevokeGlobalSignOut(TARGET_USER_ID)).rejects.toThrow(
+      'Network socket hang up',
+    );
+    expect(spies.updateUserById).toHaveBeenCalledTimes(1);
+    expect(spies.updateUserById).toHaveBeenCalledWith(TARGET_USER_ID, {
+      app_metadata: { provider: 'google', providers: ['google'] },
+    });
+  });
+
+  it('preserves primary sign-out error if both signOut and metadata restoration fail', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const spies = setupMockClients({
+        signOutImpl: vi.fn().mockResolvedValue({
+          data: null,
+          error: { message: 'Primary signOut outage' },
+        }),
+        updateUserByIdResult: {
+          data: { user: null },
+          error: { message: 'Secondary restore outage' },
+        },
+      });
+
+      await expect(adminRevokeGlobalSignOut(TARGET_USER_ID)).rejects.toThrow(
+        /Primary signOut outage/,
+      );
+      expect(spies.updateUserById).toHaveBeenCalledTimes(1);
+      expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it('throws if signOut succeeds but metadata restoration fails', async () => {
+    const spies = setupMockClients({
+      updateUserByIdResult: {
+        data: { user: null },
+        error: { message: 'Restore write error' },
+      },
+    });
+
+    await expect(adminRevokeGlobalSignOut(TARGET_USER_ID)).rejects.toThrow(
+      /Global sign-out succeeded, but failed to restore app_metadata.*Restore write error/,
+    );
+    expect(spies.signOut).toHaveBeenCalledTimes(1);
+    expect(spies.updateUserById).toHaveBeenCalledTimes(1);
+  });
+});
