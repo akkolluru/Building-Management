@@ -303,18 +303,15 @@ test.describe('WEB-06a + WEB-08 Admin Shell, Live Pending Badge & /admin/users G
 
       const sidebar = adminPage.locator('aside');
       await expect(sidebar.getByRole('link', { name: 'Overview' })).toBeVisible();
+      await expect(sidebar.getByRole('link', { name: 'Maintenance' })).toBeVisible();
       await expect(sidebar.getByRole('link', { name: /Users & Access/i })).toBeVisible();
+      await expect(sidebar.getByRole('link', { name: 'Settings' })).toBeVisible();
+      await expect(sidebar.getByRole('link', { name: 'Flats' })).toBeVisible();
+      await expect(sidebar.getByRole('link', { name: 'Categories' })).toBeVisible();
+      await expect(sidebar.getByRole('link', { name: 'App Release' })).toBeVisible();
       await expect(sidebar.getByRole('link', { name: 'Member View' })).toBeVisible();
 
-      for (const moduleName of [
-        'Settings',
-        'Flats',
-        'Categories',
-        'Maintenance',
-        'Ledger',
-        'Audit Log',
-        'AI Inspector',
-      ]) {
+      for (const moduleName of ['Ledger', 'Audit Log', 'AI Inspector']) {
         await expect(sidebar.getByText(moduleName, { exact: true })).toBeVisible();
         await expect(sidebar.getByRole('link', { name: moduleName })).toHaveCount(0);
       }

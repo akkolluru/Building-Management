@@ -1,6 +1,13 @@
-import type { UserRole } from '@repo/shared';
+import type {
+  AppReleaseConfigRow,
+  AppSettingsRow,
+  CategoryRow,
+  FlatRow,
+  UserRole,
+} from '@repo/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { buildAdminOnboardingChecklist } from '@/lib/admin/onboarding';
 import { requireWebSession } from '@/lib/auth/session';
 import { createServerCookieClient } from '@/lib/supabase/clients';
 
@@ -15,25 +22,57 @@ interface UserCountRow {
   revoked_at: string | null;
 }
 
+type OnboardingFlatRow = Pick<FlatRow, 'id' | 'resident_name' | 'is_vacant' | 'fee_override_paise'>;
+type OnboardingCategoryRow = Pick<CategoryRow, 'id' | 'is_system' | 'is_active'>;
+type OnboardingReleaseRow = Pick<
+  AppReleaseConfigRow,
+  'latest_apk_version_name' | 'latest_apk_version_code' | 'latest_apk_sha256'
+>;
+
 export default async function AdminHomePage() {
   const { profile } = await requireWebSession(['admin']);
   const displayName = profile.full_name.trim() || profile.email;
 
   const supabase = await createServerCookieClient();
-  const { data: rows, error } = await supabase
-    .from('users')
-    .select('role, revoked_at')
-    .returns<UserCountRow[]>();
+  const [usersRes, settingsRes, flatsRes, categoriesRes, releaseRes] = await Promise.all([
+    supabase.from('users').select('role, revoked_at').returns<UserCountRow[]>(),
+    supabase.from('app_settings').select('*').eq('id', 1).maybeSingle<AppSettingsRow>(),
+    supabase
+      .from('flats')
+      .select('id, resident_name, is_vacant, fee_override_paise')
+      .returns<OnboardingFlatRow[]>(),
+    supabase
+      .from('categories')
+      .select('id, is_system, is_active')
+      .returns<OnboardingCategoryRow[]>(),
+    supabase
+      .from('app_release_config')
+      .select('latest_apk_version_name, latest_apk_version_code, latest_apk_sha256')
+      .eq('id', 1)
+      .maybeSingle<OnboardingReleaseRow>(),
+  ]);
 
-  if (error) {
-    throw new Error(`Failed loading admin overview counts: ${error.message}`);
+  if (usersRes.error) {
+    throw new Error(`Failed loading admin overview counts: ${usersRes.error.message}`);
+  }
+  if (settingsRes.error) {
+    throw new Error(`Failed loading app settings for onboarding: ${settingsRes.error.message}`);
+  }
+  if (flatsRes.error) {
+    throw new Error(`Failed loading flats for onboarding: ${flatsRes.error.message}`);
+  }
+  if (categoriesRes.error) {
+    throw new Error(`Failed loading categories for onboarding: ${categoriesRes.error.message}`);
+  }
+  if (releaseRes.error) {
+    throw new Error(`Failed loading release config for onboarding: ${releaseRes.error.message}`);
   }
 
   let pendingCount = 0;
   let activeCount = 0;
   let revokedCount = 0;
 
-  for (const row of rows ?? []) {
+  for (const row of usersRes.data ?? []) {
     if (row.revoked_at !== null || row.role === 'revoked') {
       revokedCount += 1;
     } else if (row.role === 'pending') {
@@ -43,6 +82,17 @@ export default async function AdminHomePage() {
     }
   }
 
+  const checklistItems = buildAdminOnboardingChecklist({
+    settings: settingsRes.data,
+    flats: flatsRes.data ?? [],
+    categories: categoriesRes.data ?? [],
+    releaseConfig: releaseRes.data,
+    pendingUsersCount: pendingCount,
+    activeUsersCount: activeCount,
+  });
+
+  const configuredCount = checklistItems.filter((item) => item.status === 'configured').length;
+
   return (
     <div className="admin-page-stack">
       <section className="card" aria-labelledby="admin-heading">
@@ -50,8 +100,8 @@ export default async function AdminHomePage() {
           <p className="eyebrow">Overview</p>
           <h1 id="admin-heading">Administrator Console</h1>
           <p className="lead">
-            Welcome, {displayName}. Review access requests, govern user roles and flat assignments,
-            and oversee apartment administration.
+            Welcome, {displayName}. Review access requests, configure apartment financial settings,
+            and oversee maintenance and committee operations.
           </p>
         </header>
 
@@ -98,36 +148,104 @@ export default async function AdminHomePage() {
               ? `Review Pending Requests (${pendingCount})`
               : 'Manage Users & Access'}
           </Link>
+          <Link href="/admin/config/settings" className="btn btn-secondary">
+            Financial Settings
+          </Link>
           <Link href="/m" className="btn btn-secondary">
             Member Portal
           </Link>
         </div>
       </section>
 
-      <section className="card" aria-labelledby="roadmap-heading">
+      <section
+        className="card"
+        aria-labelledby="onboarding-checklist-heading"
+        data-testid="admin-onboarding-checklist"
+      >
+        <header className="section-header-row">
+          <div className="card-header">
+            <p className="eyebrow">First-Admin Onboarding</p>
+            <h2 id="onboarding-checklist-heading">Apartment Setup Checklist</h2>
+            <p className="lead">
+              Live status of your apartment ledger configuration. Complete or review each section
+              below before rolling out to committee treasurers and residents.
+            </p>
+          </div>
+          <span className="count-pill" data-testid="onboarding-progress-pill">
+            {configuredCount} of {checklistItems.length} ready
+          </span>
+        </header>
+
+        <ol className="onboarding-checklist">
+          {checklistItems.map((item) => (
+            <li
+              key={item.id}
+              className="onboarding-item"
+              data-testid={`onboarding-item-${item.id}`}
+            >
+              <div className="onboarding-item-body">
+                <div className="onboarding-item-header">
+                  <h3 className="onboarding-item-title">{item.title}</h3>
+                  <span
+                    className={`role-badge ${
+                      item.status === 'configured' ? 'role-badge--active' : 'role-badge--pending'
+                    }`}
+                  >
+                    {item.statusLabel}
+                  </span>
+                </div>
+                <p className="onboarding-item-description">{item.description}</p>
+                <p className="onboarding-item-detail">{item.detail}</p>
+              </div>
+              <div className="onboarding-item-action">
+                <Link href={item.href} className="btn btn-secondary btn-sm">
+                  {item.ctaLabel}
+                </Link>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section
+        className="card gemini-notice-card"
+        aria-labelledby="gemini-data-notice-heading"
+        data-testid="gemini-free-tier-notice"
+      >
         <header className="card-header">
-          <p className="eyebrow">Roadmap</p>
-          <h2 id="roadmap-heading">Upcoming Administration Modules (Sprint 2–7)</h2>
+          <p className="eyebrow">AI Privacy &amp; Governance Disclosure</p>
+          <h2 id="gemini-data-notice-heading">Gemini Free-Tier Data Notice</h2>
           <p className="lead">
-            Navigation entries in the sidebar reserve routes for upcoming sprint deliverables
-            without broken links.
+            Important disclosure for apartment committee administrators regarding voice and text
+            entry parsing.
           </p>
         </header>
 
-        <div className="detail-grid">
-          <div className="detail-tile">
-            <span className="detail-tile-label">Sprint 2</span>
-            <span className="detail-tile-value">Settings, Flats &amp; Categories</span>
-          </div>
-          <div className="detail-tile">
-            <span className="detail-tile-label">Sprint 3 &amp; 4</span>
-            <span className="detail-tile-value">Maintenance Grid &amp; Cash/Bank Ledger</span>
-          </div>
-          <div className="detail-tile">
-            <span className="detail-tile-label">Sprint 5 &amp; 7</span>
-            <span className="detail-tile-value">Audit Log &amp; AI Parse Inspector</span>
-          </div>
+        <div className="alert alert-warning" role="note">
+          <strong>Google Gemini API Free Tier Terms:</strong>
+          <span>
+            Voice and text AI parsing uses the Google Gemini API free tier. Under Google&apos;s
+            free-tier data usage terms, prompts and voice clips submitted for AI parsing may be
+            reviewed or used by Google to improve its products.
+          </span>
         </div>
+
+        <ul className="notice-points">
+          <li>
+            <strong>Zero Resident PII Sent to Gemini:</strong> Only apartment flat numbers (such as{' '}
+            <code>101</code>) and active category slugs are sent as parsing context. No resident
+            names, email addresses, or phone numbers are ever transmitted to Gemini.
+          </li>
+          <li>
+            <strong>Voice &amp; Text AI Capture Is Strictly Optional:</strong> Treasurers never have
+            to use AI parsing — the <strong>Manual Form</strong> always works reliably for recording
+            every credit, debit, transfer, and maintenance payment.
+          </li>
+          <li>
+            <strong>Human-in-the-Loop Confirmation:</strong> AI never auto-posts to the ledger.
+            Every parsed draft requires explicit review and confirmation before saving.
+          </li>
+        </ul>
       </section>
     </div>
   );

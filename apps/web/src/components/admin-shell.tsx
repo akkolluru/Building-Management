@@ -13,20 +13,31 @@ interface AdminShellProps {
 }
 
 const ROADMAP_MODULES: ReadonlyArray<{ label: string; sprint: string }> = [
-  { label: 'Settings', sprint: 'Sprint 2' },
-  { label: 'Flats', sprint: 'Sprint 2' },
-  { label: 'Categories', sprint: 'Sprint 2' },
-  { label: 'Maintenance', sprint: 'Sprint 3' },
   { label: 'Ledger', sprint: 'Sprint 4' },
   { label: 'Audit Log', sprint: 'Sprint 5' },
   { label: 'AI Inspector', sprint: 'Sprint 7' },
 ];
+
+const CONFIG_NAV_ITEMS: ReadonlyArray<{ label: string; href: string }> = [
+  { label: 'Settings', href: '/admin/config/settings' },
+  { label: 'Flats', href: '/admin/config/flats' },
+  { label: 'Categories', href: '/admin/config/categories' },
+  { label: 'App Release', href: '/admin/config/release' },
+];
+
+function isRouteActive(pathname: string, href: string): boolean {
+  if (href === '/admin') {
+    return pathname === '/admin';
+  }
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
 
 export function AdminShell({ profile, pendingCount, children }: AdminShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const sidebarId = useId();
   const navGroupHeadingId = useId();
+  const configGroupHeadingId = useId();
   const roadmapHeadingId = useId();
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -39,8 +50,9 @@ export function AdminShell({ profile, pendingCount, children }: AdminShellProps)
   const isDesktopRef = useRef(true);
 
   const displayName = profile.full_name.trim() || profile.email;
-  const isOverviewActive = pathname === '/admin';
-  const isUsersActive = pathname === '/admin/users' || pathname.startsWith('/admin/users/');
+  const isOverviewActive = isRouteActive(pathname, '/admin');
+  const isMaintenanceActive = isRouteActive(pathname, '/admin/maintenance');
+  const isUsersActive = isRouteActive(pathname, '/admin/users');
 
   const closeDrawer = useCallback((restoreFocus = true) => {
     const sidebar = sidebarRef.current;
@@ -257,6 +269,15 @@ export function AdminShell({ profile, pendingCount, children }: AdminShellProps)
               </li>
               <li>
                 <Link
+                  href="/admin/maintenance"
+                  className="admin-nav-link"
+                  {...(isMaintenanceActive ? { 'aria-current': 'page' as const } : {})}
+                >
+                  <span>Maintenance</span>
+                </Link>
+              </li>
+              <li>
+                <Link
                   href="/admin/users"
                   className="admin-nav-link"
                   {...(isUsersActive ? { 'aria-current': 'page' as const } : {})}
@@ -273,6 +294,28 @@ export function AdminShell({ profile, pendingCount, children }: AdminShellProps)
                   </span>
                 </Link>
               </li>
+            </ul>
+          </div>
+
+          <div role="group" aria-labelledby={configGroupHeadingId}>
+            <p id={configGroupHeadingId} className="admin-nav-group-label">
+              Configuration
+            </p>
+            <ul className="admin-nav-list">
+              {CONFIG_NAV_ITEMS.map((item) => {
+                const active = isRouteActive(pathname, item.href);
+                return (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      className="admin-nav-link"
+                      {...(active ? { 'aria-current': 'page' as const } : {})}
+                    >
+                      <span>{item.label}</span>
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           </div>
 
