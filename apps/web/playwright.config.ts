@@ -46,6 +46,8 @@ function resolveSupabaseEnv(): SupabaseEnv {
 }
 
 const supabaseEnv = resolveSupabaseEnv();
+const serverPort = Number(process.env.PLAYWRIGHT_PORT ?? process.env.PORT ?? '3000');
+const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${serverPort}`;
 
 export default defineConfig({
   testDir: './e2e',
@@ -59,7 +61,7 @@ export default defineConfig({
     timeout: 10_000,
   },
   use: {
-    baseURL: 'http://127.0.0.1:3000',
+    baseURL,
     trace: 'retain-on-failure',
   },
   projects: [
@@ -69,8 +71,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'pnpm exec next build && pnpm exec next start -H 127.0.0.1 -p 3000',
-    url: 'http://127.0.0.1:3000/login',
+    command: `pnpm exec next build && pnpm exec next start -H 127.0.0.1 -p ${serverPort}`,
+    url: `${baseURL}/login`,
     reuseExistingServer: false,
     timeout: 120_000,
     env: {

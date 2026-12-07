@@ -407,7 +407,8 @@ test.describe('WEB-06a + WEB-08 Admin Shell, Live Pending Badge & /admin/users G
       await pendingPage.reload();
       await pendingPage.waitForURL((url) => url.pathname === '/m');
       await expect(pendingPage.getByText(`Signed in as: ${onboardingEmail}`)).toBeVisible();
-      await expect(pendingPage.getByText('Welcome, Priya Sharma')).toBeVisible();
+      await expect(pendingPage.getByText('Priya Sharma')).toBeVisible();
+      await expect(pendingPage.getByRole('heading', { name: 'Live Balances' })).toBeVisible();
     } finally {
       await pendingCtx.close();
       await adminCtx.close();

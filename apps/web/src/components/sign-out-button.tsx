@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { clearPwaCaches } from '@/lib/pwa/cache';
 import { getBrowserSupabaseClient } from '@/lib/supabase/browser';
 
 interface SignOutButtonProps {
@@ -35,6 +36,7 @@ export function SignOutButton({
       if (error) {
         await supabase.auth.signOut({ scope: 'local' });
       }
+      await clearPwaCaches();
       window.location.assign(redirectTo);
     } catch {
       setErrorMessage('Unable to clear your session cleanly. Please try again.');

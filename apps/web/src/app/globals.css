@@ -288,6 +288,13 @@
     color: var(--color-text);
   }
 
+  .alert-warning {
+    background-color: var(--color-warning-bg);
+    border-color: var(--color-warning-border);
+    border-inline-start: 4px solid #d97706;
+    color: var(--color-warning);
+  }
+
   .form-stack {
     display: grid;
     gap: 1.25rem;
@@ -988,8 +995,287 @@
     padding-block-start: 0.25rem;
   }
 
+  /* Member PWA Shell & Live Balances (WEB-03) */
+  .member-shell {
+    inline-size: 100%;
+    max-inline-size: 34rem;
+    margin-inline: auto;
+    display: grid;
+    gap: 1.125rem;
+    padding-block-end: calc(5.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .member-topbar {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    padding: 0.875rem 1rem;
+  }
+
+  .member-topbar-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+  }
+
+  .member-brand {
+    display: grid;
+    gap: 0.2rem;
+    min-inline-size: 0;
+    flex: 1 1 12rem;
+  }
+
+  .member-identity-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .member-identity-name {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--color-text);
+  }
+
+  .member-identity-email {
+    font-size: 0.8125rem;
+    color: var(--color-text-muted);
+  }
+
+  .member-topbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .member-main {
+    min-inline-size: 0;
+    display: grid;
+    gap: 1.125rem;
+  }
+
+  .member-page-stack {
+    min-inline-size: 0;
+    display: grid;
+    gap: 1rem;
+  }
+
+  .pull-indicator {
+    text-align: center;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-pill);
+    background-color: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: var(--color-primary-hover);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .balances-header-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .balances-header-meta {
+    display: grid;
+    gap: 0.2rem;
+  }
+
+  .balances-as-of {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--color-text);
+  }
+
+  .balances-updated {
+    font-size: 0.8125rem;
+    color: var(--color-text-muted);
+  }
+
+  .balance-card {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+    padding: 1.125rem 1.25rem;
+    display: grid;
+    gap: 0.35rem;
+  }
+
+  .balance-card--total {
+    border-color: #bfdbfe;
+    background: linear-gradient(180deg, #eff6ff 0%, #ffffff 65%);
+  }
+
+  .balance-card--warning {
+    border-color: var(--color-warning-border);
+    background-color: var(--color-warning-bg);
+  }
+
+  .balance-card-label {
+    font-size: 0.8125rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+
+  .balance-card-amount {
+    font-size: clamp(1.75rem, 1.45rem + 1.2vw, 2.125rem);
+    font-weight: 800;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text);
+    overflow-wrap: anywhere;
+  }
+
+  .balance-card-amount--hero {
+    font-size: clamp(1.875rem, 1.55rem + 1.5vw, 2.25rem);
+    color: var(--color-primary-hover);
+  }
+
+  .balance-card-amount--negative {
+    color: var(--color-warning);
+  }
+
+  .balance-card-caption {
+    font-size: 0.875rem;
+    color: var(--color-text-muted);
+  }
+
+  .balance-buckets-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.875rem;
+  }
+
+  .quick-jump-section {
+    display: grid;
+    gap: 0.625rem;
+  }
+
+  .quick-jump-heading {
+    font-size: 0.875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+  }
+
+  .quick-jump-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  .quick-jump-card {
+    display: grid;
+    gap: 0.25rem;
+    min-block-size: 4.25rem;
+    padding: 0.95rem 1.125rem;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+    text-decoration: none;
+    color: var(--color-text);
+    transition:
+      border-color 140ms ease-out,
+      background-color 140ms ease-out;
+  }
+
+  .quick-jump-card:hover {
+    border-color: var(--color-primary);
+    background-color: #f8fbff;
+  }
+
+  .quick-jump-title {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--color-primary-hover);
+  }
+
+  .quick-jump-subtitle {
+    font-size: 0.875rem;
+    color: var(--color-text-muted);
+  }
+
+  .member-bottom-nav {
+    position: fixed;
+    inset-block-end: 0;
+    inset-inline: 0;
+    z-index: 30;
+    background-color: var(--color-surface);
+    border-block-start: 1px solid var(--color-border);
+    box-shadow: 0 -2px 12px rgb(15 23 42 / 0.08);
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+  }
+
+  .member-bottom-nav-list {
+    list-style: none;
+    margin: 0 auto;
+    padding: 0.25rem 0.5rem;
+    max-inline-size: 34rem;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.25rem;
+  }
+
+  .member-bottom-nav-item {
+    display: flex;
+  }
+
+  .member-bottom-nav-link {
+    inline-size: 100%;
+    min-block-size: 3.25rem;
+    padding: 0.375rem 0.5rem;
+    border-radius: var(--radius-sm);
+    border-block-start: 3px solid transparent;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+    text-decoration: none;
+    color: var(--color-text-muted);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    transition:
+      background-color 140ms ease-out,
+      color 140ms ease-out,
+      border-color 140ms ease-out;
+  }
+
+  .member-bottom-nav-link:hover {
+    background-color: var(--color-secondary-hover);
+    color: var(--color-text);
+  }
+
+  .member-bottom-nav-link[aria-current='page'] {
+    background-color: #eff6ff;
+    border-block-start-color: var(--color-primary);
+    color: var(--color-primary-hover);
+    font-weight: 700;
+  }
+
+  .member-nav-icon {
+    inline-size: 1.375rem;
+    block-size: 1.375rem;
+    flex-shrink: 0;
+  }
+
   @media (forced-colors: active) {
-    .admin-nav-link[aria-current='page'] {
+    .admin-nav-link[aria-current='page'],
+    .member-bottom-nav-link[aria-current='page'] {
       border: 2px solid Highlight;
     }
   }

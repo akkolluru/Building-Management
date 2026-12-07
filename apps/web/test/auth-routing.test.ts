@@ -581,7 +581,16 @@ describe('proxy cookie refresh & no-store headers', () => {
       };
     });
 
-    for (const path of ['/', '/login', '/pending', '/revoked', '/m', '/admin']) {
+    for (const path of [
+      '/',
+      '/login',
+      '/pending',
+      '/revoked',
+      '/m',
+      '/m/ledger',
+      '/m/maintenance',
+      '/admin',
+    ]) {
       const req = new NextRequest(`http://127.0.0.1:3000${path}`);
       const res = await proxy(req);
       expect(res.headers.get('cache-control')).toBe('no-store, private');
@@ -618,6 +627,9 @@ describe('proxy cookie refresh & no-store headers', () => {
       '/api/admin/revoke-user',
       '/api',
       '/favicon.ico',
+      '/manifest.webmanifest',
+      '/sw.js',
+      '/icons/icon-192.png',
       '/logo.png',
     ];
 
@@ -657,6 +669,8 @@ describe('proxy cookie refresh & no-store headers', () => {
       '/_next/image',
       '/_next/image?url=%2Flogo.png',
       '/_next',
+      '/manifest.webmanifest',
+      '/sw.js',
     ]) {
       const req = new NextRequest(`http://127.0.0.1:3000${path}`);
       const res = await proxy(req);

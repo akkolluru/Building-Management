@@ -30,7 +30,12 @@ function applyNoStoreHeaders(response: NextResponse): void {
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
-  if (pathname === '/_next' || pathname.startsWith('/_next/')) {
+  if (
+    pathname === '/_next' ||
+    pathname.startsWith('/_next/') ||
+    pathname === '/manifest.webmanifest' ||
+    pathname === '/sw.js'
+  ) {
     return NextResponse.next();
   }
 
@@ -75,5 +80,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 }
 
 export const config = {
-  matcher: ['/((?!api(?:/|$)|_next(?:/|$)|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)'],
+  matcher: [
+    '/((?!api(?:/|$)|_next(?:/|$)|favicon.ico|manifest\\.webmanifest$|sw\\.js$|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
+  ],
 };
