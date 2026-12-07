@@ -29,5 +29,6 @@ supabase/.branches/
 
 # OS & Editors & Agent Metadata
 .agents/
+apps/web/AGENTS.md
 .DS_Store
 *.log
