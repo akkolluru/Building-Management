@@ -2189,6 +2189,91 @@
     cursor: not-allowed;
   }
 
+  /* Admin 20-Flat Maintenance Grid & Override Modal (WEB-12) */
+  .admin-maintenance-header-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+  }
+
+  .admin-maintenance-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .kpi-counts-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .maintenance-filter-bar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 0.75rem 1rem;
+    align-items: end;
+    padding: 0.875rem 1rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border);
+    background-color: var(--color-surface-muted);
+  }
+
+  .maintenance-filter-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    grid-column: 1 / -1;
+    padding-block-start: 0.25rem;
+  }
+
+  .admin-status-override-cell {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .override-reason-note {
+    font-size: 0.8125rem;
+    color: var(--color-text-muted);
+    max-inline-size: 20rem;
+    overflow-wrap: anywhere;
+  }
+
+  .admin-empty-table-cell {
+    text-align: center;
+    padding: 2rem 1rem;
+    color: var(--color-text-muted);
+  }
+
+  .allocation-floor-box {
+    display: grid;
+    gap: 0.35rem;
+    padding: 0.875rem 1rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-border);
+    background-color: var(--color-surface-muted);
+  }
+
+  .allocation-floor-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.95rem;
+  }
+
+  .allocation-floor-warning {
+    color: var(--color-warning);
+    font-weight: 600;
+  }
+
   @media (forced-colors: active) {
     .admin-nav-link[aria-current='page'],
     .member-bottom-nav-link[aria-current='page'],
