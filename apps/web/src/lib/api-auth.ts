@@ -9,7 +9,7 @@ import { createCallerBearerClient, createServerCookieClient } from '@/lib/supaba
 
 const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const BEARER_HEADER_REGEX = /^Bearer\s+(\S+)$/i;
-const INVALID_HOST_CHARS_REGEX = /[@/?#\s]/;
+const INVALID_HOST_CHARS_REGEX = /[\\@/?#\s]/;
 
 export type ApiAuthenticatedUser = Pick<
   UserRow,
@@ -44,7 +44,12 @@ export function jsonNoStore<T>(body: T, init?: ResponseInit): NextResponse<T> {
   });
 }
 
-function resolveExpectedOrigin(request: Request): string | null {
+/**
+ * Resolves the caller-facing request origin (`scheme://host[:port]`) from `x-forwarded-host`,
+ * `host`, and `x-forwarded-proto`, falling back to `request.url` only when host headers are absent.
+ * Returns `null` when host or protocol headers are malformed or unsafe.
+ */
+export function resolveExpectedOrigin(request: Request): string | null {
   const rawForwardedHost = request.headers.get('x-forwarded-host');
   const rawHostHeader = request.headers.get('host');
 
@@ -93,7 +98,17 @@ function resolveExpectedOrigin(request: Request): string | null {
 
   try {
     const parsed = new URL(`${proto}://${targetHost}`);
-    return parsed.origin === 'null' ? null : parsed.origin;
+    if (
+      parsed.origin === 'null' ||
+      parsed.pathname !== '/' ||
+      parsed.search !== '' ||
+      parsed.hash !== '' ||
+      parsed.username !== '' ||
+      parsed.password !== ''
+    ) {
+      return null;
+    }
+    return parsed.origin;
   } catch {
     return null;
   }

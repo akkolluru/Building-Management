@@ -10,7 +10,13 @@ vi.mock('@/lib/supabase/clients', () => ({
   createServerCookieClient: mockCreateServerCookieClient,
 }));
 
-import { jsonNoStore, requireApiRole, verifyCronSecret, verifySameOrigin } from '@/lib/api-auth';
+import {
+  jsonNoStore,
+  requireApiRole,
+  resolveExpectedOrigin,
+  verifyCronSecret,
+  verifySameOrigin,
+} from '@/lib/api-auth';
 
 describe('jsonNoStore', () => {
   it('sets strict no-store cache headers and preserves status', async () => {
@@ -255,8 +261,10 @@ describe('verifySameOrigin', () => {
       ).toBe(403);
     }
 
-    // Host / x-forwarded-host containing @, /, ?, #, or whitespace
+    // Host / x-forwarded-host containing \, @, /, ?, #, or whitespace
     for (const badHost of [
+      '127.0.0.1\\evil',
+      'evil.com\\127.0.0.1:3000',
       'user@app.example.com',
       'app.example.com/evil',
       'app.example.com?x=1',
@@ -387,6 +395,71 @@ describe('verifySameOrigin', () => {
         }),
       )?.status,
     ).toBe(403);
+  });
+
+  it('rejects backslash authority-splitting Host and X-Forwarded-Host headers even when Origin matches split prefix', () => {
+    const cases = [
+      {
+        label: 'Host: 127.0.0.1\\evil',
+        requestUrl: 'http://127.0.0.1:3000/api/admin/revoke-user',
+        headers: {
+          host: '127.0.0.1\\evil',
+          origin: 'http://127.0.0.1',
+        },
+      },
+      {
+        label: 'Host: evil.com\\127.0.0.1:3000',
+        requestUrl: 'http://127.0.0.1:3000/api/admin/revoke-user',
+        headers: {
+          host: 'evil.com\\127.0.0.1:3000',
+          origin: 'http://evil.com',
+        },
+      },
+      {
+        label: 'X-Forwarded-Host: 127.0.0.1\\evil (https)',
+        requestUrl: 'http://127.0.0.1:3000/api/admin/revoke-user',
+        headers: {
+          'x-forwarded-host': '127.0.0.1\\evil',
+          'x-forwarded-proto': 'https',
+          origin: 'https://127.0.0.1',
+        },
+      },
+      {
+        label: 'X-Forwarded-Host: 127.0.0.1\\evil (http)',
+        requestUrl: 'http://127.0.0.1:3000/api/admin/revoke-user',
+        headers: {
+          'x-forwarded-host': '127.0.0.1\\evil',
+          origin: 'http://127.0.0.1',
+        },
+      },
+    ];
+
+    for (const testCase of cases) {
+      const req = new Request(testCase.requestUrl, {
+        method: 'POST',
+        headers: testCase.headers,
+      });
+      expect(resolveExpectedOrigin(req), testCase.label).toBeNull();
+      const res = verifySameOrigin(req);
+      expect(res?.status, testCase.label).toBe(403);
+      expect(res?.headers.get('cache-control'), testCase.label).toBe('no-store, private');
+    }
+
+    // Valid host[:port] and IPv6 host headers continue to resolve cleanly
+    expect(
+      resolveExpectedOrigin(
+        new Request('http://localhost:3000/api/me', {
+          headers: { host: '127.0.0.1:3000' },
+        }),
+      ),
+    ).toBe('http://127.0.0.1:3000');
+    expect(
+      resolveExpectedOrigin(
+        new Request('http://localhost:3000/api/me', {
+          headers: { host: '[::1]:3000' },
+        }),
+      ),
+    ).toBe('http://[::1]:3000');
   });
 });
 

@@ -1,5 +1,6 @@
 import { type UserRole, UserRoleSchema, type UserRow } from '@repo/shared';
 import { NextResponse } from 'next/server';
+import { jsonNoStore, resolveExpectedOrigin } from '@/lib/api-auth';
 import { getRoleHomePath, isSafeNextPath } from '@/lib/auth/session';
 import { createServerCookieClient } from '@/lib/supabase/clients';
 
@@ -22,7 +23,10 @@ function mapOAuthErrorCode(rawError: string): string {
 
 export async function GET(request: Request): Promise<NextResponse> {
   const requestUrl = new URL(request.url);
-  const origin = requestUrl.origin;
+  const origin = resolveExpectedOrigin(request);
+  if (!origin) {
+    return jsonNoStore({ error: 'Invalid request origin' }, { status: 400 });
+  }
 
   const oauthError = requestUrl.searchParams.get('error')?.trim();
   if (oauthError) {

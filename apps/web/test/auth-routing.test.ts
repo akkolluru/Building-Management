@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +25,7 @@ vi.mock('next/navigation', () => ({
 }));
 
 vi.mock('@/lib/supabase/clients', () => ({
+  createCallerBearerClient: vi.fn(),
   createServerCookieClient: mockCreateServerCookieClient,
   noStoreFetch: fetch,
 }));
@@ -39,7 +41,7 @@ import {
   isSafeNextPath,
   requireWebSession,
 } from '@/lib/auth/session';
-import { proxy } from '@/proxy';
+import { config as proxyConfig, proxy } from '@/proxy';
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
 const WEB_SRC_DIR = resolve(TEST_DIR, '../src');
@@ -428,6 +430,119 @@ describe('/auth/callback GET route handler', () => {
     );
     expect(revokedRes.headers.get('location')).toBe('http://127.0.0.1:3000/revoked');
   });
+
+  it('preserves Host and X-Forwarded-* caller origin even when Next.js normalizes request.url to localhost', async () => {
+    const loopbackErrorRes = await authCallbackGet(
+      new Request('http://localhost:3000/auth/callback?error=access_denied', {
+        headers: { host: '127.0.0.1:3000' },
+      }),
+    );
+    expect(loopbackErrorRes.status).toBe(307);
+    expect(loopbackErrorRes.headers.get('location')).toBe(
+      'http://127.0.0.1:3000/login?error=oauth_cancelled',
+    );
+    expect(loopbackErrorRes.headers.get('cache-control')).toBe('no-store, private');
+
+    setupMockSsrClient({
+      profileResult: {
+        data: { id: '11111111-1111-1111-1111-111111111111', role: 'admin', revoked_at: null },
+        error: null,
+      },
+    });
+    const loopbackSuccessRes = await authCallbackGet(
+      new Request('http://localhost:3000/auth/callback?code=ok-code', {
+        headers: { host: '127.0.0.1:3000' },
+      }),
+    );
+    expect(loopbackSuccessRes.status).toBe(307);
+    expect(loopbackSuccessRes.headers.get('location')).toBe('http://127.0.0.1:3000/admin');
+
+    const localhostErrorRes = await authCallbackGet(
+      new Request('http://localhost:3000/auth/callback?error=access_denied', {
+        headers: { host: 'localhost:3000' },
+      }),
+    );
+    expect(localhostErrorRes.status).toBe(307);
+    expect(localhostErrorRes.headers.get('location')).toBe(
+      'http://localhost:3000/login?error=oauth_cancelled',
+    );
+
+    setupMockSsrClient({
+      profileResult: {
+        data: { id: '11111111-1111-1111-1111-111111111111', role: 'admin', revoked_at: null },
+        error: null,
+      },
+    });
+    const forwardedSuccessRes = await authCallbackGet(
+      new Request('http://localhost:3000/auth/callback?code=ok-code', {
+        headers: {
+          'x-forwarded-host': 'portal.example.com',
+          'x-forwarded-proto': 'https',
+        },
+      }),
+    );
+    expect(forwardedSuccessRes.status).toBe(307);
+    expect(forwardedSuccessRes.headers.get('location')).toBe('https://portal.example.com/admin');
+  });
+
+  it('fails closed with 400 no-store when Host or X-Forwarded-* headers are malformed', async () => {
+    const badHostRes = await authCallbackGet(
+      new Request('http://localhost:3000/auth/callback?code=ok-code', {
+        headers: { host: 'evil@127.0.0.1:3000' },
+      }),
+    );
+    expect(badHostRes.status).toBe(400);
+    expect(badHostRes.headers.get('cache-control')).toBe('no-store, private');
+    expect(mockCreateServerCookieClient).not.toHaveBeenCalled();
+
+    const badProtoRes = await authCallbackGet(
+      new Request('http://localhost:3000/auth/callback?code=ok-code', {
+        headers: {
+          'x-forwarded-host': 'portal.example.com',
+          'x-forwarded-proto': 'javascript',
+        },
+      }),
+    );
+    expect(badProtoRes.status).toBe(400);
+    expect(badProtoRes.headers.get('cache-control')).toBe('no-store, private');
+    expect(mockCreateServerCookieClient).not.toHaveBeenCalled();
+  });
+
+  it('fails closed with 400 no-store on backslash authority-splitting Host and X-Forwarded-Host headers', async () => {
+    const headerCases: Array<{ label: string; headers: HeadersInit }> = [
+      { label: 'Host: 127.0.0.1\\evil', headers: { host: '127.0.0.1\\evil' } },
+      {
+        label: 'Host: evil.com\\127.0.0.1:3000',
+        headers: { host: 'evil.com\\127.0.0.1:3000' },
+      },
+      {
+        label: 'X-Forwarded-Host: 127.0.0.1\\evil (https)',
+        headers: {
+          'x-forwarded-host': '127.0.0.1\\evil',
+          'x-forwarded-proto': 'https',
+        },
+      },
+      {
+        label: 'X-Forwarded-Host: 127.0.0.1\\evil (default proto)',
+        headers: {
+          'x-forwarded-host': '127.0.0.1\\evil',
+        },
+      },
+    ];
+
+    for (const { label, headers } of headerCases) {
+      for (const query of ['?code=ok-code', '?error=access_denied']) {
+        const res = await authCallbackGet(
+          new Request(`http://localhost:3000/auth/callback${query}`, { headers }),
+        );
+        expect(res.status, `${label} (${query})`).toBe(400);
+        expect(res.headers.get('cache-control'), `${label} (${query})`).toBe('no-store, private');
+        expect(res.headers.get('pragma'), `${label} (${query})`).toBe('no-cache');
+        expect(res.headers.get('location'), `${label} (${query})`).toBeNull();
+        expect(mockCreateServerCookieClient).not.toHaveBeenCalled();
+      }
+    }
+  });
 });
 
 describe('proxy cookie refresh & no-store headers', () => {
@@ -481,5 +596,74 @@ describe('proxy cookie refresh & no-store headers', () => {
     const res = await proxy(req);
     expect(mockCreateServerClient).not.toHaveBeenCalled();
     expect(res.headers.get('cache-control')).toBe('no-store, private');
+  });
+
+  it('excludes /_next/* dev/static, /api, and /favicon.ico in config.matcher while matching app routes', async () => {
+    const globalWithAls = globalThis as typeof globalThis & {
+      AsyncLocalStorage?: typeof AsyncLocalStorage;
+    };
+    globalWithAls.AsyncLocalStorage ??= AsyncLocalStorage;
+
+    const { unstable_doesMiddlewareMatch } = await import('next/experimental/testing/server');
+
+    const excludedPaths = [
+      '/_next/hmr',
+      '/_next/hmr?id=turbopack-dev-1',
+      '/_next/webpack-hmr',
+      '/_next/mcp',
+      '/_next/static/chunks/main.js',
+      '/_next/image',
+      '/_next/image?url=%2Flogo.png&w=64&q=75',
+      '/_next',
+      '/api/admin/revoke-user',
+      '/api',
+      '/favicon.ico',
+      '/logo.png',
+    ];
+
+    for (const path of excludedPaths) {
+      expect(
+        unstable_doesMiddlewareMatch({ config: proxyConfig, url: path }),
+        `Expected proxy config.matcher NOT to match ${path}`,
+      ).toBe(false);
+    }
+
+    const matchedPaths = [
+      '/',
+      '/login',
+      '/pending',
+      '/revoked',
+      '/m',
+      '/m/ledger?month=2026-12',
+      '/admin',
+      '/admin/users',
+      '/auth/callback',
+      '/auth/callback?code=abc',
+    ];
+
+    for (const path of matchedPaths) {
+      expect(
+        unstable_doesMiddlewareMatch({ config: proxyConfig, url: path }),
+        `Expected proxy config.matcher to match ${path}`,
+      ).toBe(true);
+    }
+  });
+
+  it('bypasses Supabase auth and no-store headers when proxy() receives /_next/* paths directly', async () => {
+    for (const path of [
+      '/_next/hmr?id=dev',
+      '/_next/webpack-hmr',
+      '/_next/static/chunks/main.js',
+      '/_next/image',
+      '/_next/image?url=%2Flogo.png',
+      '/_next',
+    ]) {
+      const req = new NextRequest(`http://127.0.0.1:3000${path}`);
+      const res = await proxy(req);
+      expect(mockCreateServerClient).not.toHaveBeenCalled();
+      expect(res.headers.get('cache-control')).toBeNull();
+      expect(res.headers.get('pragma')).toBeNull();
+      expect(res.headers.get('vary')).toBeNull();
+    }
   });
 });

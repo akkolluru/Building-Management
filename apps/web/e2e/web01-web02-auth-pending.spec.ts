@@ -266,6 +266,7 @@ test.describe('WEB-01 + WEB-02 Auth Shell, Live Role Router & Enumeration-Safe /
     }
 
     const callbackResponse = await page.goto('/auth/callback?error=access_denied');
+    expect(new URL(page.url()).origin).toBe('http://127.0.0.1:3000');
     expect(new URL(page.url()).pathname).toBe('/login');
     expect(new URL(page.url()).searchParams.get('error')).toBe('oauth_cancelled');
     expect(callbackResponse?.headers()['cache-control'] ?? '').toContain('no-store');
