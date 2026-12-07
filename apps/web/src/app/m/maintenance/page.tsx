@@ -1,6 +1,13 @@
+import { getCurrentIstMonth } from '@repo/shared';
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { MaintenanceClient } from '@/app/m/maintenance/maintenance-client';
 import { requireWebSession } from '@/lib/auth/session';
+import {
+  clampBillingMonth,
+  getMaintenanceMonthBounds,
+  parseFlatMaintenanceGrid,
+} from '@/lib/member/maintenance';
+import { createServerCookieClient } from '@/lib/supabase/clients';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,23 +15,48 @@ export const metadata: Metadata = {
   title: '20-Flat Maintenance | Apartment Maintenance Ledger',
 };
 
-export default async function MemberMaintenancePlaceholderPage() {
-  await requireWebSession(['member', 'treasurer', 'admin']);
+export default async function MemberMaintenancePage() {
+  const { profile } = await requireWebSession(['member', 'treasurer', 'admin']);
+
+  const supabase = await createServerCookieClient();
+
+  const { data: settings, error: settingsError } = await supabase
+    .from('app_settings')
+    .select('billing_start_month')
+    .eq('id', 1)
+    .single<{ billing_start_month: string }>();
+
+  if (settingsError || !settings) {
+    throw new Error(
+      `Failed loading apartment billing settings: ${settingsError?.message ?? 'missing'}`,
+    );
+  }
+
+  const currentIstMonth = getCurrentIstMonth();
+  const { minMonth, maxMonth } = getMaintenanceMonthBounds(
+    settings.billing_start_month,
+    currentIstMonth,
+  );
+  const initialMonth = clampBillingMonth(currentIstMonth, minMonth, maxMonth);
+
+  const { data: gridData, error: gridError } = await supabase.rpc('get_flat_maintenance_grid', {
+    p_month: initialMonth,
+  });
+
+  if (gridError) {
+    throw new Error(`Failed loading flat maintenance grid: ${gridError.message}`);
+  }
+
+  const initialGrid = parseFlatMaintenanceGrid(gridData);
+  const initialFetchedAtIso = new Date().toISOString();
 
   return (
-    <section className="card" aria-labelledby="member-maintenance-heading">
-      <header className="card-header">
-        <h1 id="member-maintenance-heading">20-Flat Maintenance</h1>
-        <p className="lead">
-          Monthly 20-flat maintenance payment statuses and arrears summary arrive in WEB-05.
-        </p>
-      </header>
-
-      <div className="actions-row">
-        <Link href="/m" className="btn btn-secondary">
-          Back to Live Balances
-        </Link>
-      </div>
-    </section>
+    <MaintenanceClient
+      initialGrid={initialGrid}
+      minMonth={minMonth}
+      maxMonth={maxMonth}
+      userFlatId={profile.flat_id}
+      initialFetchedAtIso={initialFetchedAtIso}
+    />
   );
 }
