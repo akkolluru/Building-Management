@@ -31,16 +31,36 @@ const SUPABASE_JWT_SECRET =
   process.env.SUPABASE_JWT_SECRET ?? 'super-secret-jwt-token-with-at-least-32-characters-long';
 
 const USERS = {
-  admin: { id: '88880001-0000-4000-8000-000000000001', email: 'parity-admin@example.test', role: 'admin' },
-  treasurer: { id: '88880002-0000-4000-8000-000000000002', email: 'parity-treasurer@example.test', role: 'treasurer' },
-  member: { id: '88880003-0000-4000-8000-000000000003', email: 'parity-member@example.test', role: 'member' },
+  admin: {
+    id: '88880001-0000-4000-8000-000000000001',
+    email: 'parity-admin@example.test',
+    role: 'admin',
+  },
+  treasurer: {
+    id: '88880002-0000-4000-8000-000000000002',
+    email: 'parity-treasurer@example.test',
+    role: 'treasurer',
+  },
+  member: {
+    id: '88880003-0000-4000-8000-000000000003',
+    email: 'parity-member@example.test',
+    role: 'member',
+  },
 };
 
 function runPsql(sql) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       'psql',
-      [DATABASE_URL, '--no-psqlrc', '--quiet', '--tuples-only', '--no-align', '-v', 'ON_ERROR_STOP=1'],
+      [
+        DATABASE_URL,
+        '--no-psqlrc',
+        '--quiet',
+        '--tuples-only',
+        '--no-align',
+        '-v',
+        'ON_ERROR_STOP=1',
+      ],
       { stdio: ['pipe', 'pipe', 'pipe'] },
     );
     let stdout = '';
@@ -48,7 +68,9 @@ function runPsql(sql) {
     child.stdout.on('data', (d) => (stdout += d.toString('utf8')));
     child.stderr.on('data', (d) => (stderr += d.toString('utf8')));
     child.on('error', reject);
-    child.on('close', (code) => resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }));
+    child.on('close', (code) =>
+      resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }),
+    );
     child.stdin.write(sql);
     child.stdin.end();
   });
@@ -401,11 +423,19 @@ async function main() {
     });
     const { data: liveMember, error: liveMemberErr } = await memberClient.rpc('get_live_balances');
     assert.equal(liveMemberErr, null, `get_live_balances member error: ${liveMemberErr?.message}`);
-    assert.deepStrictEqual(liveMember, expectedLive, 'get_live_balances (member) must equal computeLiveBalances');
+    assert.deepStrictEqual(
+      liveMember,
+      expectedLive,
+      'get_live_balances (member) must equal computeLiveBalances',
+    );
 
     const { data: liveAdmin, error: liveAdminErr } = await adminClient.rpc('get_live_balances');
     assert.equal(liveAdminErr, null, `get_live_balances admin error: ${liveAdminErr?.message}`);
-    assert.deepStrictEqual(liveAdmin, expectedLive, 'get_live_balances (admin) must equal computeLiveBalances');
+    assert.deepStrictEqual(
+      liveAdmin,
+      expectedLive,
+      'get_live_balances (admin) must equal computeLiveBalances',
+    );
     console.log('✓ get_live_balances() exact-paise parity PASS:', JSON.stringify(liveMember));
 
     // 3. Parity: get_monthly_summary(p_month) across M-2 (partial), M-1, M, plus pre-inception guard M-3
@@ -426,15 +456,38 @@ async function main() {
       });
       const expectedAdmin = { ...expectedMember, post_month_adjustments_detected: false };
 
-      const { data: sumMember, error: sumMemberErr } = await memberClient.rpc('get_monthly_summary', { p_month: ym });
-      assert.equal(sumMemberErr, null, `get_monthly_summary(${ym}) member error: ${sumMemberErr?.message}`);
-      assert.deepStrictEqual(sumMember, expectedMember, `get_monthly_summary(${ym}) member parity mismatch`);
+      const { data: sumMember, error: sumMemberErr } = await memberClient.rpc(
+        'get_monthly_summary',
+        { p_month: ym },
+      );
+      assert.equal(
+        sumMemberErr,
+        null,
+        `get_monthly_summary(${ym}) member error: ${sumMemberErr?.message}`,
+      );
+      assert.deepStrictEqual(
+        sumMember,
+        expectedMember,
+        `get_monthly_summary(${ym}) member parity mismatch`,
+      );
 
-      const { data: sumAdmin, error: sumAdminErr } = await adminClient.rpc('get_monthly_summary', { p_month: ym });
-      assert.equal(sumAdminErr, null, `get_monthly_summary(${ym}) admin error: ${sumAdminErr?.message}`);
-      assert.deepStrictEqual(sumAdmin, expectedAdmin, `get_monthly_summary(${ym}) admin parity mismatch`);
+      const { data: sumAdmin, error: sumAdminErr } = await adminClient.rpc('get_monthly_summary', {
+        p_month: ym,
+      });
+      assert.equal(
+        sumAdminErr,
+        null,
+        `get_monthly_summary(${ym}) admin error: ${sumAdminErr?.message}`,
+      );
+      assert.deepStrictEqual(
+        sumAdmin,
+        expectedAdmin,
+        `get_monthly_summary(${ym}) admin parity mismatch`,
+      );
     }
-    console.log(`✓ get_monthly_summary() exact-paise parity PASS for [${prev2M}, ${prev1M}, ${currM}] + pre-inception guard`);
+    console.log(
+      `✓ get_monthly_summary() exact-paise parity PASS for [${prev2M}, ${prev1M}, ${currM}] + pre-inception guard`,
+    );
 
     // 4. Parity: get_flat_maintenance_grid(p_month) across M-2, M-1, M, M+12
     const activeAllocMap = new Map(); // `${flat_id}|${bm}` -> net_paid_paise
@@ -459,7 +512,9 @@ async function main() {
     }
 
     for (const ym of [prev2M, prev1M, currM, plus12M]) {
-      const { data: grid, error: gridErr } = await memberClient.rpc('get_flat_maintenance_grid', { p_month: ym });
+      const { data: grid, error: gridErr } = await memberClient.rpc('get_flat_maintenance_grid', {
+        p_month: ym,
+      });
       assert.equal(gridErr, null, `get_flat_maintenance_grid(${ym}) error: ${gridErr?.message}`);
       assert.equal(grid.billing_month, ym);
       assert.equal(grid.rows.length, flats.length);
@@ -504,13 +559,21 @@ async function main() {
       assert.equal(grid.collection_rate_percent, clamped.collection_rate_percent);
       assert.equal(grid.total_cumulative_arrears_paise, totalArrears);
     }
-    console.log(`✓ get_flat_maintenance_grid() exact-paise parity PASS for [${prev2M}, ${prev1M}, ${currM}, ${plus12M}]`);
+    console.log(
+      `✓ get_flat_maintenance_grid() exact-paise parity PASS for [${prev2M}, ${prev1M}, ${currM}, ${plus12M}]`,
+    );
 
     // 5. Parity: get_flat_open_dues(flat_id)
     const openMonths = monthRange(prev2M, plus12M);
     for (const f of [flat1, flat2, flat3, flat4]) {
-      const { data: dues, error: duesErr } = await memberClient.rpc('get_flat_open_dues', { p_flat_id: f.id });
-      assert.equal(duesErr, null, `get_flat_open_dues(${f.flat_number}) error: ${duesErr?.message}`);
+      const { data: dues, error: duesErr } = await memberClient.rpc('get_flat_open_dues', {
+        p_flat_id: f.id,
+      });
+      assert.equal(
+        duesErr,
+        null,
+        `get_flat_open_dues(${f.flat_number}) error: ${duesErr?.message}`,
+      );
       assert.equal(dues.length, openMonths.length);
       const duePaise = f.fee_override_paise ?? defaultMonthlyFeePaise;
       for (let i = 0; i < openMonths.length; i++) {
@@ -527,7 +590,9 @@ async function main() {
         });
       }
     }
-    console.log('✓ get_flat_open_dues() exact-paise parity PASS across normal/vacant/exempt/override flats');
+    console.log(
+      '✓ get_flat_open_dues() exact-paise parity PASS across normal/vacant/exempt/override flats',
+    );
 
     // 6. Parity & Stripping: get_ledger_page()
     const { data: memberLedger, error: mlErr } = await memberClient.rpc('get_ledger_page', {
@@ -549,7 +614,11 @@ async function main() {
       p_limit: 50,
     });
     assert.equal(alErr, null, `get_ledger_page admin error: ${alErr?.message}`);
-    assert.equal(adminLedger.items.length, 10, 'admin sees all 10 transactions including soft-deleted');
+    assert.equal(
+      adminLedger.items.length,
+      10,
+      'admin sees all 10 transactions including soft-deleted',
+    );
     for (const item of adminLedger.items) {
       assert.equal('deleted_at' in item, true, 'admin item must include deleted_at');
       assert.equal('deleted_by' in item, true, 'admin item must include deleted_by');
@@ -621,7 +690,11 @@ async function main() {
       }
     });
 
-    assert.equal(usedSeqScanOnTransactions, false, 'Active ledger query must NOT Seq Scan transactions');
+    assert.equal(
+      usedSeqScanOnTransactions,
+      false,
+      'Active ledger query must NOT Seq Scan transactions',
+    );
     assert.equal(
       usedActiveLedgerIndex,
       true,
@@ -651,7 +724,10 @@ async function main() {
     const rpcMs2 = performance.now() - t1;
     assert.equal(benchErr2, null);
     assert.equal(benchPage2.items.length, 25);
-    assert.ok(rpcMs1 < 300 && rpcMs2 < 300, `Expected live RPC < 300ms (got p1=${rpcMs1.toFixed(1)}ms, p2=${rpcMs2.toFixed(1)}ms)`);
+    assert.ok(
+      rpcMs1 < 300 && rpcMs2 < 300,
+      `Expected live RPC < 300ms (got p1=${rpcMs1.toFixed(1)}ms, p2=${rpcMs2.toFixed(1)}ms)`,
+    );
 
     console.log(
       `✓ EXPLAIN ANALYZE (1,209 active rows): Index Scan on transactions_active_ledger_idx in ${execTimeMs.toFixed(3)}ms (< 300ms)`,

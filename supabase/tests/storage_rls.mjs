@@ -57,7 +57,9 @@ function runPsql(sql) {
     child.stdout.on('data', (d) => (stdout += d.toString('utf8')));
     child.stderr.on('data', (d) => (stderr += d.toString('utf8')));
     child.on('error', reject);
-    child.on('close', (code) => resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }));
+    child.on('close', (code) =>
+      resolve({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }),
+    );
     child.stdin.write(sql);
     child.stdin.end();
   });
@@ -212,7 +214,11 @@ async function runTests() {
     const { data, error } = await clients.treasurerA.storage
       .from('receipts')
       .upload(p, VALID_JPEG, { contentType: mime, upsert: false });
-    assert.equal(error, null, `Expected Treasurer A upload to receipts (${p}) to succeed, got: ${error?.message}`);
+    assert.equal(
+      error,
+      null,
+      `Expected Treasurer A upload to receipts (${p}) to succeed, got: ${error?.message}`,
+    );
     assert.equal(data.path, p);
     uploadedObjects.receipts.push(p);
   }
@@ -222,7 +228,11 @@ async function runTests() {
     const { data, error } = await clients.treasurerA.storage
       .from('voice-notes')
       .upload(voiceNoteAPath, VALID_M4A, { contentType: 'audio/mp4', upsert: false });
-    assert.equal(error, null, `Expected Treasurer A upload to voice-notes to succeed, got: ${error?.message}`);
+    assert.equal(
+      error,
+      null,
+      `Expected Treasurer A upload to voice-notes to succeed, got: ${error?.message}`,
+    );
     assert.equal(data.path, voiceNoteAPath);
     uploadedObjects['voice-notes'].push(voiceNoteAPath);
     check('treasurer_uploads_valid_voice_note');
@@ -380,13 +390,25 @@ async function runTests() {
     const { data: signed, error: signErr } = await clients.member.storage
       .from('receipts')
       .createSignedUrl(activeReceiptPath, 300);
-    assert.equal(signErr, null, `Expected Member createSignedUrl on active receipt to succeed: ${signErr?.message}`);
+    assert.equal(
+      signErr,
+      null,
+      `Expected Member createSignedUrl on active receipt to succeed: ${signErr?.message}`,
+    );
     assert.ok(signed?.signedUrl, 'Expected signedUrl string');
 
     const resp = await fetch(signed.signedUrl);
-    assert.equal(resp.status, 200, `Expected HTTP 200 fetching signed active receipt, got ${resp.status}`);
+    assert.equal(
+      resp.status,
+      200,
+      `Expected HTTP 200 fetching signed active receipt, got ${resp.status}`,
+    );
     const body = Buffer.from(await resp.arrayBuffer());
-    assert.equal(Buffer.compare(body, VALID_JPEG), 0, 'Downloaded receipt bytes must match uploaded JPEG');
+    assert.equal(
+      Buffer.compare(body, VALID_JPEG),
+      0,
+      'Downloaded receipt bytes must match uploaded JPEG',
+    );
     check('member_signed_url_and_fetch_active_receipt');
   }
 
@@ -431,7 +453,11 @@ async function runTests() {
     const { data: listFolderAdmin, error: listFolderAdminErr } = await clients.admin.storage
       .from('receipts')
       .list(USERS.treasurerA.id);
-    assert.equal(listFolderAdminErr, null, `Expected Admin list(uid) on receipts to succeed: ${listFolderAdminErr?.message}`);
+    assert.equal(
+      listFolderAdminErr,
+      null,
+      `Expected Admin list(uid) on receipts to succeed: ${listFolderAdminErr?.message}`,
+    );
     assert.equal(
       listFolderAdmin?.length,
       3,
@@ -501,11 +527,19 @@ async function runTests() {
     const { data: signedA, error: errA } = await clients.treasurerA.storage
       .from('voice-notes')
       .createSignedUrl(voiceNoteAPath, 300);
-    assert.equal(errA, null, `Expected Treasurer A createSignedUrl on own voice-note to succeed: ${errA?.message}`);
+    assert.equal(
+      errA,
+      null,
+      `Expected Treasurer A createSignedUrl on own voice-note to succeed: ${errA?.message}`,
+    );
     const resp = await fetch(signedA.signedUrl);
     assert.equal(resp.status, 200, `Expected HTTP 200 fetching own voice-note, got ${resp.status}`);
     const body = Buffer.from(await resp.arrayBuffer());
-    assert.equal(Buffer.compare(body, VALID_M4A), 0, 'Downloaded voice-note bytes must match uploaded M4A');
+    assert.equal(
+      Buffer.compare(body, VALID_M4A),
+      0,
+      'Downloaded voice-note bytes must match uploaded M4A',
+    );
     check('treasurer_a_signed_url_and_fetch_own_voice_note');
 
     const { error: errB } = await clients.treasurerB.storage
@@ -524,13 +558,21 @@ async function runTests() {
   {
     for (const p of [activeReceiptPath, deletedReceiptPath, unlinkedReceiptPath]) {
       const { data, error } = await clients.admin.storage.from('receipts').createSignedUrl(p, 300);
-      assert.equal(error, null, `Expected Admin createSignedUrl on receipt (${p}) to succeed: ${error?.message}`);
+      assert.equal(
+        error,
+        null,
+        `Expected Admin createSignedUrl on receipt (${p}) to succeed: ${error?.message}`,
+      );
       assert.ok(data?.signedUrl);
     }
     const { data: vnSigned, error: vnErr } = await clients.admin.storage
       .from('voice-notes')
       .createSignedUrl(voiceNoteAPath, 300);
-    assert.equal(vnErr, null, `Expected Admin createSignedUrl on voice-note to succeed: ${vnErr?.message}`);
+    assert.equal(
+      vnErr,
+      null,
+      `Expected Admin createSignedUrl on voice-note to succeed: ${vnErr?.message}`,
+    );
     assert.ok(vnSigned?.signedUrl);
     check('admin_accesses_all_receipts_and_voice_notes');
   }
@@ -553,9 +595,7 @@ async function runTests() {
       .update(unlinkedReceiptPath, VALID_JPEG, { contentType: 'image/png' });
     assert.ok(updT, 'Treasurer A update() on receipts must be rejected');
 
-    const { data: rmM } = await clients.member.storage
-      .from('receipts')
-      .remove([activeReceiptPath]);
+    const { data: rmM } = await clients.member.storage.from('receipts').remove([activeReceiptPath]);
     assert.equal(rmM?.length ?? 0, 0, 'Member remove() on receipts must delete 0 objects');
     check('non_admin_remove_and_update_denied');
 
@@ -563,13 +603,21 @@ async function runTests() {
     const { data: rmAdminR, error: rmAdminRErr } = await clients.admin.storage
       .from('receipts')
       .remove([unlinkedReceiptPath]);
-    assert.equal(rmAdminRErr, null, `Expected Admin remove() on receipt to succeed: ${rmAdminRErr?.message}`);
+    assert.equal(
+      rmAdminRErr,
+      null,
+      `Expected Admin remove() on receipt to succeed: ${rmAdminRErr?.message}`,
+    );
     assert.equal(rmAdminR?.length, 1, 'Admin remove() on receipt must delete 1 object');
 
     const { data: rmAdminV, error: rmAdminVErr } = await clients.admin.storage
       .from('voice-notes')
       .remove([voiceNoteAPath]);
-    assert.equal(rmAdminVErr, null, `Expected Admin remove() on voice-note to succeed: ${rmAdminVErr?.message}`);
+    assert.equal(
+      rmAdminVErr,
+      null,
+      `Expected Admin remove() on voice-note to succeed: ${rmAdminVErr?.message}`,
+    );
     assert.equal(rmAdminV?.length, 1, 'Admin remove() on voice-note must delete 1 object');
     check('admin_remove_succeeds');
   }
