@@ -625,6 +625,8 @@ describe('proxy cookie refresh & no-store headers', () => {
       '/_next/image?url=%2Flogo.png&w=64&q=75',
       '/_next',
       '/api/admin/revoke-user',
+      '/api/app-version',
+      '/api/health',
       '/api',
       '/favicon.ico',
       '/manifest.webmanifest',

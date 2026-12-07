@@ -52,7 +52,10 @@ describe('security boundaries and vercel config', () => {
 
   it('keeps createServiceRoleClient strictly private inside service-role.ts', async () => {
     const serviceRoleModule = await import('@/lib/supabase/service-role');
-    expect(Object.keys(serviceRoleModule)).toEqual(['adminRevokeGlobalSignOut']);
+    expect(Object.keys(serviceRoleModule).sort()).toEqual([
+      'adminRevokeGlobalSignOut',
+      'probeDatabaseHealth',
+    ]);
 
     const source = readFileSync(join(WEB_SRC_DIR, 'lib/supabase/service-role.ts'), 'utf8');
     expect(source).toContain("import 'server-only'");

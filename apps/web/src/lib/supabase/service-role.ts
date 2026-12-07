@@ -161,10 +161,31 @@ export async function adminRevokeGlobalSignOut(
   }
 }
 
-/*
+/**
  * Authorized service_role Site 2 (Sprint 3 `API-02` / `OPS-01`):
  * `/api/health` keepalive & database schema readiness probe.
- *
+ * Executes a real `SELECT id FROM public.app_settings LIMIT 1` to prevent Supabase inactivity
+ * pausing and verify singleton settings readiness.
+ */
+export async function probeDatabaseHealth(): Promise<void> {
+  const adminClient = createServiceRoleClient();
+
+  const { data, error } = await adminClient
+    .from('app_settings')
+    .select('id')
+    .limit(1)
+    .maybeSingle<{ id: number }>();
+
+  if (error) {
+    throw new Error(`Database health probe failed: ${error.message}`);
+  }
+
+  if (!data) {
+    throw new Error('Database health probe failed: app_settings singleton row is missing.');
+  }
+}
+
+/*
  * Authorized service_role Site 3 (Sprint 7 `AI-01` / `AI-02`):
  * `create_ai_parse_log` server-side Gemini parse log write, rate-limit check, and voice-note fetch/purge.
  *

@@ -25,7 +25,7 @@ vi.mock('@/lib/supabase/clients', () => ({
   noStoreFetch: fetch,
 }));
 
-import { adminRevokeGlobalSignOut } from '@/lib/supabase/service-role';
+import { adminRevokeGlobalSignOut, probeDatabaseHealth } from '@/lib/supabase/service-role';
 
 const TARGET_USER_ID = '22222222-2222-2222-2222-222222222222';
 const OTHER_USER_ID = '33333333-3333-3333-3333-333333333333';
@@ -197,5 +197,47 @@ describe('adminRevokeGlobalSignOut unit tests', () => {
     );
     expect(spies.signOut).toHaveBeenCalledTimes(1);
     expect(spies.updateUserById).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('probeDatabaseHealth unit tests', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function setupHealthQuery(result: { data: unknown; error: unknown }) {
+    const maybeSingle = vi.fn().mockResolvedValue(result);
+    const limit = vi.fn().mockReturnValue({ maybeSingle });
+    const select = vi.fn().mockReturnValue({ limit });
+    const from = vi.fn().mockReturnValue({ select });
+
+    mockCreateClient.mockReturnValue({ from });
+
+    return { from, select, limit, maybeSingle };
+  }
+
+  it('executes SELECT id FROM app_settings LIMIT 1 and resolves when singleton row exists', async () => {
+    const spies = setupHealthQuery({ data: { id: 1 }, error: null });
+
+    await expect(probeDatabaseHealth()).resolves.toBeUndefined();
+    expect(mockCreateClient).toHaveBeenCalledTimes(1);
+    expect(spies.from).toHaveBeenCalledWith('app_settings');
+    expect(spies.select).toHaveBeenCalledWith('id');
+    expect(spies.limit).toHaveBeenCalledWith(1);
+    expect(spies.maybeSingle).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws when app_settings query returns a database error', async () => {
+    setupHealthQuery({ data: null, error: { message: 'connection refused' } });
+
+    await expect(probeDatabaseHealth()).rejects.toThrow(
+      /Database health probe failed: connection refused/,
+    );
+  });
+
+  it('throws when app_settings singleton row is missing', async () => {
+    setupHealthQuery({ data: null, error: null });
+
+    await expect(probeDatabaseHealth()).rejects.toThrow(/app_settings singleton row is missing/);
   });
 });
