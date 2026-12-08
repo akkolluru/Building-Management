@@ -9,11 +9,11 @@ import { SignOutButton } from '@/components/sign-out-button';
 interface AdminShellProps {
   profile: Pick<UserRow, 'full_name' | 'email' | 'role'>;
   pendingCount: number;
+  flaggedCount: number;
   children: ReactNode;
 }
 
 const ROADMAP_MODULES: ReadonlyArray<{ label: string; sprint: string }> = [
-  { label: 'Ledger', sprint: 'Sprint 4' },
   { label: 'Audit Log', sprint: 'Sprint 5' },
   { label: 'AI Inspector', sprint: 'Sprint 7' },
 ];
@@ -32,7 +32,7 @@ function isRouteActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function AdminShell({ profile, pendingCount, children }: AdminShellProps) {
+export function AdminShell({ profile, pendingCount, flaggedCount, children }: AdminShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const sidebarId = useId();
@@ -51,6 +51,7 @@ export function AdminShell({ profile, pendingCount, children }: AdminShellProps)
 
   const displayName = profile.full_name.trim() || profile.email;
   const isOverviewActive = isRouteActive(pathname, '/admin');
+  const isLedgerActive = isRouteActive(pathname, '/admin/ledger');
   const isMaintenanceActive = isRouteActive(pathname, '/admin/maintenance');
   const isUsersActive = isRouteActive(pathname, '/admin/users');
 
@@ -265,6 +266,25 @@ export function AdminShell({ profile, pendingCount, children }: AdminShellProps)
                   {...(isOverviewActive ? { 'aria-current': 'page' as const } : {})}
                 >
                   <span>Overview</span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/admin/ledger"
+                  className="admin-nav-link"
+                  data-testid="admin-nav-ledger"
+                  {...(isLedgerActive ? { 'aria-current': 'page' as const } : {})}
+                >
+                  <span>Ledger</span>
+                  {flaggedCount > 0 ? (
+                    <span
+                      className="admin-pending-badge admin-pending-badge--active"
+                      data-testid="flagged-queue-badge"
+                    >
+                      <span className="visually-hidden">Flagged Queue: </span>
+                      {flaggedCount}
+                    </span>
+                  ) : null}
                 </Link>
               </li>
               <li>
