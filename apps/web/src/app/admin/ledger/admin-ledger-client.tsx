@@ -11,7 +11,12 @@ import {
   useRef,
   useState,
 } from 'react';
+import {
+  AppendReceiptControl,
+  type AttachedReceiptPatch,
+} from '@/app/admin/ledger/append-receipt-control';
 import { DismissFlagDialog } from '@/app/admin/ledger/dismiss-flag-dialog';
+import { ManualEntryDialog } from '@/app/admin/ledger/manual-entry-dialog';
 import { TransactionDetailDrawer } from '@/app/admin/ledger/transaction-detail-drawer';
 import {
   type AdminLedgerFilterDraft,
@@ -23,6 +28,7 @@ import {
   parseFlaggedTransactions,
   serializeAdminLedgerFilter,
 } from '@/lib/admin/ledger';
+import type { AdminLedgerSettings } from '@/lib/admin/manual-entry';
 import {
   formatAllocationMonthLabel,
   formatLedgerDateIst,
@@ -49,6 +55,8 @@ interface AdminLedgerClientProps {
   displayNameLookup: Readonly<Record<string, string>>;
   categories: readonly LedgerCategoryOption[];
   flats: readonly LedgerFlatOption[];
+  settings: AdminLedgerSettings;
+  currentUserId: string;
   /** Clean WEB-10 extension point for the "Add Entry" primary button. */
   renderHeaderActions?: (() => ReactNode) | undefined;
   /** Clean WEB-10 extension point for post-save "Attach Receipt" inside the Detail Drawer. */
@@ -65,6 +73,8 @@ export function AdminLedgerClient({
   displayNameLookup,
   categories,
   flats,
+  settings,
+  currentUserId,
   renderHeaderActions,
   renderAttachReceiptSlot,
   renderAdminActionsSlot,
@@ -94,6 +104,7 @@ export function AdminLedgerClient({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [selectedTransaction, setSelectedTransaction] = useState<LedgerItemDto | null>(null);
   const [dismissTarget, setDismissTarget] = useState<LedgerItemDto | null>(null);
+  const [isManualEntryOpen, setIsManualEntryOpen] = useState(false);
 
   const allTabRef = useRef<HTMLButtonElement | null>(null);
   const flaggedTabRef = useRef<HTMLButtonElement | null>(null);
@@ -272,6 +283,71 @@ export function AdminLedgerClient({
     router.refresh();
   }
 
+  async function handleManualEntryCreated(result: { transactionId: string; isDuplicate: boolean }) {
+    setIsManualEntryOpen(false);
+    setSuccessMessage(
+      result.isDuplicate
+        ? 'Transaction already recorded (duplicate submission prevented).'
+        : 'Transaction saved to the society ledger.',
+    );
+    await Promise.all([fetchAllLedgerFirstPage(activeFilters), fetchFlaggedQueue()]);
+    router.refresh();
+  }
+
+  async function handleReceiptAttached(patch: AttachedReceiptPatch) {
+    setSuccessMessage('Receipt photo attached and logged in the audit trail.');
+    setSelectedTransaction((prev) =>
+      prev && prev.id === patch.id
+        ? {
+            ...prev,
+            receipt_storage_path: patch.receipt_storage_path,
+            version: patch.version,
+            updated_at: patch.updated_at,
+            updated_by: currentUserId,
+          }
+        : prev,
+    );
+    const [freshLedger] = await Promise.all([
+      fetchAllLedgerFirstPage(activeFilters),
+      fetchFlaggedQueue(),
+    ]);
+    if (freshLedger) {
+      const updated = freshLedger.find((row) => row.id === patch.id);
+      if (updated) {
+        setSelectedTransaction(updated);
+      }
+    }
+    router.refresh();
+  }
+
+  const effectiveHeaderActions =
+    renderHeaderActions ??
+    (() => (
+      <button
+        type="button"
+        className="btn btn-primary btn-sm"
+        onClick={() => {
+          setSuccessMessage(null);
+          setErrorMessage(null);
+          setIsManualEntryOpen(true);
+        }}
+        data-testid="admin-add-entry-button"
+      >
+        + Add Entry
+      </button>
+    ));
+
+  const effectiveAttachReceiptSlot =
+    renderAttachReceiptSlot ??
+    ((tx: LedgerItemDto) => (
+      <AppendReceiptControl
+        transaction={tx}
+        currentUserId={currentUserId}
+        onReceiptAttached={handleReceiptAttached}
+        onReloadRequired={refreshAllData}
+      />
+    ));
+
   const activeFilterCount = countActiveAdminLedgerFilters(activeFilters);
 
   return (
@@ -288,7 +364,7 @@ export function AdminLedgerClient({
           </div>
 
           <div className="admin-maintenance-header-actions">
-            {renderHeaderActions ? renderHeaderActions() : null}
+            {effectiveHeaderActions()}
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -915,7 +991,7 @@ export function AdminLedgerClient({
         displayNameLookup={displayNameLookup}
         onClose={() => setSelectedTransaction(null)}
         onRequestDismissFlag={(tx) => setDismissTarget(tx)}
-        renderAttachReceiptSlot={renderAttachReceiptSlot}
+        renderAttachReceiptSlot={effectiveAttachReceiptSlot}
         renderAdminActionsSlot={renderAdminActionsSlot}
       />
 
@@ -926,6 +1002,17 @@ export function AdminLedgerClient({
         onClose={() => setDismissTarget(null)}
         onDismissed={handleFlagDismissed}
         onReloadRequired={refreshAllData}
+      />
+
+      {/* Admin Backdated Manual Entry Modal (<dialog>) */}
+      <ManualEntryDialog
+        isOpen={isManualEntryOpen}
+        currentUserId={currentUserId}
+        settings={settings}
+        categories={categories}
+        flats={flats}
+        onClose={() => setIsManualEntryOpen(false)}
+        onCreated={handleManualEntryCreated}
       />
     </div>
   );
