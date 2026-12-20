@@ -646,4 +646,89 @@ describe('parseWithGeminiFlash', () => {
       modelName: 'gemini-2.0-flash',
     });
   });
+
+  it('resolves GEMINI_API_KEY, GEMINI_MODEL, and GEMINI_FALLBACK_MODEL from environment via getGeminiConfig()', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'env-secret-key-456');
+    vi.stubEnv('GEMINI_MODEL', 'gemini-env-primary');
+    vi.stubEnv('GEMINI_FALLBACK_MODEL', 'gemini-env-fallback');
+    try {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response('rate limited', { status: 429 }))
+        .mockResolvedValueOnce(makeGeminiHttpResponse(validPayload));
+
+      const result = await parseWithGeminiFlash(makeBaseContext(), {
+        fetchImpl: fetchMock,
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const [firstUrl, firstInit] = fetchMock.mock.calls[0]!;
+      const [secondUrl, secondInit] = fetchMock.mock.calls[1]!;
+
+      expect(String(firstUrl)).toBe(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-env-primary:generateContent',
+      );
+      expect(firstInit?.headers).toMatchObject({
+        'x-goog-api-key': 'env-secret-key-456',
+      });
+
+      expect(String(secondUrl)).toBe(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-env-fallback:generateContent',
+      );
+      expect(secondInit?.headers).toMatchObject({
+        'x-goog-api-key': 'env-secret-key-456',
+      });
+      expect(result.model_name).toBe('gemini-env-fallback');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('resolves GEMINI_MODEL and GEMINI_FALLBACK_MODEL from process.env when only apiKey is passed in options', async () => {
+    vi.stubEnv('GEMINI_API_KEY', '');
+    vi.stubEnv('GEMINI_MODEL', 'gemini-partial-primary');
+    vi.stubEnv('GEMINI_FALLBACK_MODEL', 'gemini-partial-fallback');
+    try {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response('service unavailable', { status: 503 }))
+        .mockResolvedValueOnce(makeGeminiHttpResponse(validPayload));
+
+      const result = await parseWithGeminiFlash(makeBaseContext(), {
+        fetchImpl: fetchMock,
+        apiKey: 'explicit-only-key',
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+        'gemini-partial-primary:generateContent',
+      );
+      expect(String(fetchMock.mock.calls[1]?.[0])).toContain(
+        'gemini-partial-fallback:generateContent',
+      );
+      expect(fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({
+        'x-goog-api-key': 'explicit-only-key',
+      });
+      expect(result.model_name).toBe('gemini-partial-fallback');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('fails closed when GEMINI_API_KEY is missing and no explicit apiKey is provided', async () => {
+    vi.stubEnv('GEMINI_API_KEY', '   ');
+    try {
+      const fetchMock = vi.fn<typeof fetch>();
+
+      await expect(
+        parseWithGeminiFlash(makeBaseContext(), {
+          fetchImpl: fetchMock,
+        }),
+      ).rejects.toThrow('Missing or empty GEMINI_API_KEY environment variable.');
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
