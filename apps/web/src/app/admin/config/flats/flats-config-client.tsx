@@ -1,8 +1,10 @@
 'use client';
 
 import { type FlatRow, formatPaiseToInr, MAX_REQUESTED_NAME_LENGTH } from '@repo/shared';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { buildAuditTrailHref } from '@/lib/admin/audit';
 import {
   buildFlatPropagationPreview,
   type FlatFeeMode,
@@ -392,6 +394,13 @@ export function FlatsConfigClient({
                         >
                           Edit
                         </button>
+                        <Link
+                          href={buildAuditTrailHref({ entity_type: 'flat', entity_id: flat.id })}
+                          className="btn btn-secondary btn-sm"
+                          data-testid={`flat-audit-trail-${flat.flat_number}`}
+                        >
+                          Audit Trail
+                        </Link>
                       </div>
                     </td>
                   </tr>

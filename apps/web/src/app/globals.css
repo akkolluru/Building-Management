@@ -2698,6 +2698,217 @@
     gap: 0.625rem;
   }
 
+  /* Admin Immutable Audit Log & Structured Diff Viewer (WEB-15) */
+  .audit-filter-form {
+    display: grid;
+    gap: 0.875rem;
+  }
+
+  .audit-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.75rem 1rem;
+    align-items: end;
+  }
+
+  .audit-filter-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem;
+  }
+
+  .audit-entity-cell {
+    display: grid;
+    gap: 0.2rem;
+  }
+
+  .audit-entity-type {
+    font-weight: 600;
+    font-size: 0.875rem;
+  }
+
+  .audit-entity-id {
+    font-size: 0.75rem;
+    color: var(--color-text-muted);
+    background-color: var(--color-surface-muted);
+    border: 1px solid var(--color-border);
+    border-radius: 0.375rem;
+    padding: 0.125rem 0.375rem;
+    max-inline-size: 16rem;
+    overflow-wrap: anywhere;
+  }
+
+  .audit-reason-text {
+    font-size: 0.875rem;
+  }
+
+  .audit-action-badge,
+  .audit-diff-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.55rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  .audit-action-badge--info {
+    background-color: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+  }
+
+  .audit-action-badge--success,
+  .audit-diff-badge--added {
+    background-color: var(--color-success-bg);
+    color: var(--color-success);
+    border: 1px solid var(--color-success-border);
+  }
+
+  .audit-action-badge--warning,
+  .audit-diff-badge--changed {
+    background-color: var(--color-warning-bg);
+    color: var(--color-warning);
+    border: 1px solid var(--color-warning-border);
+  }
+
+  .audit-action-badge--danger,
+  .audit-diff-badge--removed {
+    background-color: var(--color-danger-bg);
+    color: var(--color-danger);
+    border: 1px solid var(--color-danger-border);
+  }
+
+  .audit-diff-badge--unchanged {
+    background-color: var(--color-surface-muted);
+    color: var(--color-text-muted);
+    border: 1px solid var(--color-border);
+  }
+
+  .audit-log-row--expanded {
+    background-color: #f8fafc;
+  }
+
+  .audit-diff-expand-row > td {
+    background-color: var(--color-surface-muted);
+    padding: 1rem;
+  }
+
+  .audit-diff-viewer {
+    display: grid;
+    gap: 0.875rem;
+  }
+
+  .audit-diff-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.625rem;
+  }
+
+  .audit-diff-summary,
+  .audit-diff-toggles {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .audit-field-cell {
+    display: grid;
+    gap: 0.15rem;
+  }
+
+  .audit-field-label {
+    font-weight: 600;
+    font-size: 0.875rem;
+  }
+
+  .audit-field-key {
+    font-size: 0.75rem;
+    color: var(--color-text-muted);
+  }
+
+  .audit-diff-row--added {
+    background-color: #f0fdf4;
+  }
+
+  .audit-diff-row--removed {
+    background-color: #fef2f2;
+  }
+
+  .audit-diff-row--changed {
+    background-color: #fffbeb;
+  }
+
+  .audit-diff-empty {
+    color: var(--color-text-muted);
+  }
+
+  .audit-paise-value {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.375rem;
+  }
+
+  .audit-paise-raw {
+    font-size: 0.75rem;
+    color: var(--color-text-muted);
+  }
+
+  .audit-alloc-section {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .audit-alloc-heading {
+    font-size: 0.95rem;
+    font-weight: 700;
+  }
+
+  .audit-raw-json-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  .audit-raw-json-pane {
+    display: grid;
+    gap: 0.375rem;
+  }
+
+  .audit-raw-json-label {
+    font-size: 0.8125rem;
+    font-weight: 700;
+    color: var(--color-text-muted);
+  }
+
+  .audit-raw-json-pre {
+    margin: 0;
+    padding: 0.75rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border);
+    background-color: var(--color-surface);
+    font-size: 0.75rem;
+    line-height: 1.45;
+    overflow-x: auto;
+    max-block-size: 20rem;
+  }
+
+  .audit-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding-block-start: 0.5rem;
+  }
+
   @media (forced-colors: active) {
     .admin-nav-link[aria-current='page'],
     .member-bottom-nav-link[aria-current='page'],

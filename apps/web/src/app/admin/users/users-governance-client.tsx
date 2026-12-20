@@ -6,8 +6,10 @@ import {
   type UserRole,
   type UserRow,
 } from '@repo/shared';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { buildAuditTrailHref } from '@/lib/admin/audit';
 import {
   ACTIVE_USER_ROLES,
   formatIstTimestamp,
@@ -536,6 +538,13 @@ export function UsersGovernanceClient({
                         >
                           Reject &amp; Revoke
                         </button>
+                        <Link
+                          href={buildAuditTrailHref({ entity_type: 'user', entity_id: user.id })}
+                          className="btn btn-secondary btn-sm"
+                          data-testid={`user-audit-trail-${user.email}`}
+                        >
+                          Audit Trail
+                        </Link>
                       </div>
                     </td>
                   </tr>
@@ -614,6 +623,13 @@ export function UsersGovernanceClient({
                         >
                           Revoke Access
                         </button>
+                        <Link
+                          href={buildAuditTrailHref({ entity_type: 'user', entity_id: user.id })}
+                          className="btn btn-secondary btn-sm"
+                          data-testid={`user-audit-trail-${user.email}`}
+                        >
+                          Audit Trail
+                        </Link>
                       </div>
                     </td>
                   </tr>
@@ -678,6 +694,13 @@ export function UsersGovernanceClient({
                         >
                           Re-Activate
                         </button>
+                        <Link
+                          href={buildAuditTrailHref({ entity_type: 'user', entity_id: user.id })}
+                          className="btn btn-secondary btn-sm"
+                          data-testid={`user-audit-trail-${user.email}`}
+                        >
+                          Audit Trail
+                        </Link>
                       </div>
                     </td>
                   </tr>

@@ -1,7 +1,9 @@
 'use client';
 
 import { formatPaiseToInr, SIGNED_URL_TTL_SECONDS } from '@repo/shared';
+import Link from 'next/link';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { buildAuditTrailHref } from '@/lib/admin/audit';
 import { formatIstTimestamp, getTransactionRowState } from '@/lib/admin/ledger';
 import {
   formatAllocationMonthLabel,
@@ -414,6 +416,17 @@ export function TransactionDetailDrawer({
                 </p>
               )}
             </section>
+
+            {/* Audit Trail Deep-Link (WEB-15) */}
+            <div className="actions-row">
+              <Link
+                href={buildAuditTrailHref({ entity_type: 'transaction', entity_id: transaction.id })}
+                className="btn btn-secondary btn-sm"
+                data-testid="drawer-audit-trail-link"
+              >
+                View Audit Trail
+              </Link>
+            </div>
 
             {/* WEB-10 / WEB-11 Extension Point */}
             {renderAdminActionsSlot ? (
