@@ -19,6 +19,10 @@ import { DismissFlagDialog } from '@/app/admin/ledger/dismiss-flag-dialog';
 import { ManualEntryDialog } from '@/app/admin/ledger/manual-entry-dialog';
 import { TransactionDetailDrawer } from '@/app/admin/ledger/transaction-detail-drawer';
 import {
+  MaintenanceRefundDialog,
+  type MaintenanceRefundSuccessPayload,
+} from '@/components/maintenance-refund-dialog';
+import {
   type AdminLedgerFilterDraft,
   countActiveAdminLedgerFilters,
   EMPTY_ADMIN_LEDGER_FILTER_DRAFT,
@@ -105,6 +109,7 @@ export function AdminLedgerClient({
   const [selectedTransaction, setSelectedTransaction] = useState<LedgerItemDto | null>(null);
   const [dismissTarget, setDismissTarget] = useState<LedgerItemDto | null>(null);
   const [isManualEntryOpen, setIsManualEntryOpen] = useState(false);
+  const [isRefundDialogOpen, setIsRefundDialogOpen] = useState(false);
 
   const allTabRef = useRef<HTMLButtonElement | null>(null);
   const flaggedTabRef = useRef<HTMLButtonElement | null>(null);
@@ -294,6 +299,17 @@ export function AdminLedgerClient({
     router.refresh();
   }
 
+  async function handleRefundCreated(result: MaintenanceRefundSuccessPayload) {
+    setIsRefundDialogOpen(false);
+    setSuccessMessage(
+      result.isDuplicate
+        ? 'Maintenance refund already recorded (duplicate submission prevented).'
+        : 'Maintenance refund recorded in the society ledger and audit trail.',
+    );
+    await Promise.all([fetchAllLedgerFirstPage(activeFilters), fetchFlaggedQueue()]);
+    router.refresh();
+  }
+
   async function handleReceiptAttached(patch: AttachedReceiptPatch) {
     setSuccessMessage('Receipt photo attached and logged in the audit trail.');
     setSelectedTransaction((prev) =>
@@ -365,6 +381,18 @@ export function AdminLedgerClient({
 
           <div className="admin-maintenance-header-actions">
             {effectiveHeaderActions()}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setSuccessMessage(null);
+                setErrorMessage(null);
+                setIsRefundDialogOpen(true);
+              }}
+              data-testid="admin-issue-refund-button"
+            >
+              Issue Refund
+            </button>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -1013,6 +1041,16 @@ export function AdminLedgerClient({
         flats={flats}
         onClose={() => setIsManualEntryOpen(false)}
         onCreated={handleManualEntryCreated}
+      />
+
+      {/* Admin Maintenance Refund Modal (<dialog>) */}
+      <MaintenanceRefundDialog
+        open={isRefundDialogOpen}
+        onClose={() => setIsRefundDialogOpen(false)}
+        flats={flats}
+        openingBalanceDate={settings.opening_balance_date}
+        highAmountWarningPaise={settings.high_amount_warning_paise}
+        onSuccess={handleRefundCreated}
       />
     </div>
   );

@@ -20,6 +20,8 @@ export const metadata: Metadata = {
 interface MaintenanceSettingsProjection {
   billing_start_month: string;
   default_monthly_fee_paise: number;
+  opening_balance_date: string;
+  high_amount_warning_paise: number;
 }
 
 export default async function AdminMaintenancePage() {
@@ -29,7 +31,9 @@ export default async function AdminMaintenancePage() {
 
   const { data: settings, error: settingsError } = await supabase
     .from('app_settings')
-    .select('billing_start_month, default_monthly_fee_paise')
+    .select(
+      'billing_start_month, default_monthly_fee_paise, opening_balance_date, high_amount_warning_paise',
+    )
     .eq('id', 1)
     .single<MaintenanceSettingsProjection>();
 
@@ -75,6 +79,8 @@ export default async function AdminMaintenancePage() {
       maxMonth={maxMonth}
       currentIstMonth={currentIstMonth}
       defaultMonthlyFeePaise={settings.default_monthly_fee_paise}
+      openingBalanceDate={settings.opening_balance_date}
+      highAmountWarningPaise={settings.high_amount_warning_paise}
     />
   );
 }

@@ -8,6 +8,10 @@ import {
 } from '@repo/shared';
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  MaintenanceRefundDialog,
+  type MaintenanceRefundSuccessPayload,
+} from '@/components/maintenance-refund-dialog';
+import {
   applyZeroExemptionToggle,
   buildMaintenanceMonthOptions,
   canToggleZeroExemption,
@@ -34,6 +38,7 @@ import {
   validateAndBuildDueOverridePayload,
   validateDueOverrideField,
 } from '@/lib/admin/maintenance';
+import type { LedgerFlatOption } from '@/lib/member/ledger';
 import { getBrowserSupabaseClient } from '@/lib/supabase/browser';
 
 interface MaintenanceGridClientProps {
@@ -43,6 +48,8 @@ interface MaintenanceGridClientProps {
   maxMonth: string;
   currentIstMonth: string;
   defaultMonthlyFeePaise: number;
+  openingBalanceDate: string;
+  highAmountWarningPaise: number;
 }
 
 export function MaintenanceGridClient({
@@ -52,6 +59,8 @@ export function MaintenanceGridClient({
   maxMonth,
   currentIstMonth,
   defaultMonthlyFeePaise,
+  openingBalanceDate,
+  highAmountWarningPaise,
 }: MaintenanceGridClientProps) {
   const idPrefix = useId();
 
@@ -75,6 +84,20 @@ export function MaintenanceGridClient({
   const [fieldErrors, setFieldErrors] = useState<DueOverrideFieldErrors>({});
   const [modalError, setModalError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Refund Modal State
+  const [isRefundDialogOpen, setIsRefundDialogOpen] = useState(false);
+  const [refundInitialFlatId, setRefundInitialFlatId] = useState<string | undefined>(undefined);
+
+  const flatOptions = useMemo<LedgerFlatOption[]>(
+    () =>
+      grid.rows.map((row) => ({
+        id: row.flat_id,
+        flat_number: row.flat_number,
+        resident_name: row.resident_name_snapshot,
+      })),
+    [grid.rows],
+  );
 
   const requestSeqRef = useRef(0);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -206,6 +229,24 @@ export function MaintenanceGridClient({
     setFieldErrors({});
     setModalError(null);
     setPageSuccess(null);
+  };
+
+  const openRefundDialog = (flatId?: string) => {
+    setPageSuccess(null);
+    setRefundInitialFlatId(flatId);
+    setIsRefundDialogOpen(true);
+  };
+
+  const handleRefundSuccess = async (result: MaintenanceRefundSuccessPayload) => {
+    setIsRefundDialogOpen(false);
+    setRefundInitialFlatId(undefined);
+    await loadMonthData(selectedMonth, false);
+    const flatLabel = result.flatNumber ? `Flat ${result.flatNumber}` : 'selected flat';
+    setPageSuccess(
+      result.isDuplicate
+        ? `Maintenance refund for ${flatLabel} was already recorded (duplicate prevented).`
+        : `Recorded maintenance refund of ${formatPaiseToInr(result.totalRefundPaise)} for ${flatLabel} and logged in the audit trail.`,
+    );
   };
 
   const closeOverrideDialog = () => {
@@ -414,6 +455,14 @@ export function MaintenanceGridClient({
                   Current IST Month
                 </span>
               )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => openRefundDialog()}
+                data-testid="admin-maintenance-issue-refund-button"
+              >
+                Issue Refund
+              </button>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -763,14 +812,26 @@ export function MaintenanceGridClient({
                       </td>
 
                       <td data-label="Action">
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => openOverrideDialog(row)}
-                          data-testid={`override-due-${row.flat_number}`}
-                        >
-                          Override Due
-                        </button>
+                        <div className="table-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => openOverrideDialog(row)}
+                            data-testid={`override-due-${row.flat_number}`}
+                          >
+                            Override Due
+                          </button>
+                          {row.net_paid_paise > 0 ? (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => openRefundDialog(row.flat_id)}
+                              data-testid={`refund-flat-${row.flat_number}`}
+                            >
+                              Refund
+                            </button>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1002,6 +1063,20 @@ export function MaintenanceGridClient({
           </div>
         ) : null}
       </dialog>
+
+      {/* Reusable Maintenance Refund Modal (<dialog>) */}
+      <MaintenanceRefundDialog
+        open={isRefundDialogOpen}
+        onClose={() => {
+          setIsRefundDialogOpen(false);
+          setRefundInitialFlatId(undefined);
+        }}
+        flats={flatOptions}
+        initialFlatId={refundInitialFlatId}
+        openingBalanceDate={openingBalanceDate}
+        highAmountWarningPaise={highAmountWarningPaise}
+        onSuccess={handleRefundSuccess}
+      />
     </div>
   );
 }
