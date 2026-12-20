@@ -353,6 +353,7 @@ describe.skipIf(!liveSupabaseAvailable)(
           description: 'Active receipt boundary case 1',
           transaction_date: '2026-12-01',
           receipt_storage_path: pathActiveReceipt,
+          is_flagged: false,
           created_by: testUserId,
           updated_by: testUserId,
         },

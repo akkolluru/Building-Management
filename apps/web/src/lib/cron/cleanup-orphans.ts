@@ -4,7 +4,12 @@ export const MAX_OBJECTS_PER_RUN = 100;
 export const ORPHAN_AGE_HOURS = 72;
 export const ORPHAN_AGE_MS = ORPHAN_AGE_HOURS * 60 * 60 * 1000;
 export const LIST_PAGE_SIZE = 100;
-export const REFERENCE_QUERY_CHUNK_SIZE = 100;
+/**
+ * Chunk size for PostgREST `.in()` reference lookups.
+ * Storage paths (`<uuid>/<uuid>.<ext>`) are ~77+ chars each (~90 bytes URL-encoded),
+ * so keeping chunks <= 25 keeps GET query strings safely under HTTP 414 URI limits.
+ */
+export const REFERENCE_QUERY_CHUNK_SIZE = 25;
 const MAX_FOLDER_DEPTH = 10;
 
 export interface CleanupOrphansOptions {

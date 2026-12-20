@@ -13,6 +13,7 @@ import { dynamic, GET } from '@/app/api/cron/cleanup-orphans/route';
 import {
   type CleanupOrphansSummary,
   MAX_OBJECTS_PER_RUN,
+  REFERENCE_QUERY_CHUNK_SIZE,
   runOrphanStorageCleanup,
 } from '@/lib/cron/cleanup-orphans';
 
@@ -58,6 +59,7 @@ function createInMemorySupabase(seed: {
   const transactions = (seed.transactions ?? []).map((t) => ({ ...t }));
   const aiParseLogs = (seed.aiParseLogs ?? []).map((l) => ({ ...l }));
   const removedCalls: Array<{ bucket: 'receipts' | 'voice-notes'; paths: string[] }> = [];
+  const inQueryChunkSizes: number[] = [];
 
   const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -100,6 +102,7 @@ function createInMemorySupabase(seed: {
     from: vi.fn((table: string) => ({
       select: vi.fn(() => ({
         in: vi.fn((col: string, values: string[]) => {
+          inQueryChunkSizes.push(values.length);
           const buildResult = (excludeDiscardedAndFailed: boolean) => {
             if (table === 'transactions') {
               if (seed.failTransactionsQuery) {
@@ -225,6 +228,7 @@ function createInMemorySupabase(seed: {
     buckets,
     aiParseLogs,
     removedCalls,
+    inQueryChunkSizes,
   };
 }
 
@@ -464,6 +468,9 @@ describe('runOrphanStorageCleanup unit tests — all 8 boundary cases & cap', ()
     });
 
     const firstRun = await runOrphanStorageCleanup(sim.client, { now: NOW });
+    expect(REFERENCE_QUERY_CHUNK_SIZE).toBeLessThanOrEqual(25);
+    expect(sim.inQueryChunkSizes.length).toBeGreaterThanOrEqual(5);
+    expect(Math.max(...sim.inQueryChunkSizes)).toBeLessThanOrEqual(REFERENCE_QUERY_CHUNK_SIZE);
     expect(firstRun.orphanReceiptsDeleted).toBe(MAX_OBJECTS_PER_RUN);
     expect(firstRun.totalDeleted).toBe(MAX_OBJECTS_PER_RUN);
     expect(firstRun.capReached).toBe(true);
