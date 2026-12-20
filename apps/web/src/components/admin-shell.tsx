@@ -13,9 +13,7 @@ interface AdminShellProps {
   children: ReactNode;
 }
 
-const ROADMAP_MODULES: ReadonlyArray<{ label: string; sprint: string }> = [
-  { label: 'AI Inspector', sprint: 'Sprint 7' },
-];
+const ROADMAP_MODULES: ReadonlyArray<{ label: string; sprint: string }> = [];
 
 const CONFIG_NAV_ITEMS: ReadonlyArray<{ label: string; href: string }> = [
   { label: 'Settings', href: '/admin/config/settings' },
@@ -54,6 +52,7 @@ export function AdminShell({ profile, pendingCount, flaggedCount, children }: Ad
   const isMaintenanceActive = isRouteActive(pathname, '/admin/maintenance');
   const isUsersActive = isRouteActive(pathname, '/admin/users');
   const isAuditActive = isRouteActive(pathname, '/admin/audit');
+  const isAiInspectorActive = isRouteActive(pathname, '/admin/ai-inspector');
 
   const closeDrawer = useCallback((restoreFocus = true) => {
     const sidebar = sidebarRef.current;
@@ -324,6 +323,16 @@ export function AdminShell({ profile, pendingCount, flaggedCount, children }: Ad
                   <span>Audit Log</span>
                 </Link>
               </li>
+              <li>
+                <Link
+                  href="/admin/ai-inspector"
+                  className="admin-nav-link"
+                  data-testid="admin-nav-ai-inspector"
+                  {...(isAiInspectorActive ? { 'aria-current': 'page' as const } : {})}
+                >
+                  <span>AI Inspector</span>
+                </Link>
+              </li>
             </ul>
           </div>
 
@@ -349,21 +358,23 @@ export function AdminShell({ profile, pendingCount, flaggedCount, children }: Ad
             </ul>
           </div>
 
-          <div role="group" aria-labelledby={roadmapHeadingId}>
-            <p id={roadmapHeadingId} className="admin-nav-group-label">
-              Upcoming Modules
-            </p>
-            <ul className="admin-nav-list">
-              {ROADMAP_MODULES.map((item) => (
-                <li key={item.label}>
-                  <span className="admin-nav-roadmap-item" aria-disabled="true">
-                    <span>{item.label}</span>
-                    <span className="admin-roadmap-tag">{item.sprint}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
+          {ROADMAP_MODULES.length > 0 ? (
+            <div role="group" aria-labelledby={roadmapHeadingId}>
+              <p id={roadmapHeadingId} className="admin-nav-group-label">
+                Upcoming Modules
+              </p>
+              <ul className="admin-nav-list">
+                {ROADMAP_MODULES.map((item) => (
+                  <li key={item.label}>
+                    <span className="admin-nav-roadmap-item" aria-disabled="true">
+                      <span>{item.label}</span>
+                      <span className="admin-roadmap-tag">{item.sprint}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </nav>
 
         <div className="admin-sidebar-footer">
