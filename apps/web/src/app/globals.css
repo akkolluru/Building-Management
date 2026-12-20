@@ -2617,6 +2617,16 @@
     gap: 0.5rem;
   }
 
+  .refund-total-badge {
+    display: grid;
+    gap: 0.125rem;
+    padding: 0.45rem 0.75rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--color-border);
+    background-color: var(--color-surface);
+    text-align: right;
+  }
+
   .allocation-months-fieldset {
     border: 0;
     margin: 0;
