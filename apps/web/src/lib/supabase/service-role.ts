@@ -2,6 +2,11 @@ import 'server-only';
 
 import { type AiInputMode, type AiParseLogRow, UuidSchema } from '@repo/shared';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import {
+  type CleanupOrphansOptions,
+  type CleanupOrphansSummary,
+  runOrphanStorageCleanup,
+} from '@/lib/cron/cleanup-orphans';
 import { getPublicSupabaseEnv } from '@/lib/env';
 import { getServiceRoleKey } from '@/lib/server-env';
 import { createAnonClient, noStoreFetch } from '@/lib/supabase/clients';
@@ -237,7 +242,15 @@ export async function createAiParseLogViaServiceRole(
   return data as AiParseLogRow;
 }
 
-/*
- * Authorized service_role Site 4 (Sprint 8 `OPS-02`):
+/**
+ * Authorized service_role Site 4 (Sprint 8 `API-07` / `OPS-02`):
  * `/api/cron/cleanup-orphans` orphaned Storage object cleanup (`receipts`, `voice-notes`).
+ * Enforces the strict <= 100 objects/run cap and preserves active/soft-deleted receipts,
+ * <72h unlinked uploads, and retried/active voice-note audio.
  */
+export async function cleanupOrphanedStorageObjects(
+  options?: CleanupOrphansOptions,
+): Promise<CleanupOrphansSummary> {
+  const adminClient = createServiceRoleClient();
+  return runOrphanStorageCleanup(adminClient, options);
+}
