@@ -10,6 +10,9 @@
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
     "test": "turbo run test",
+    "test:db": "node supabase/tests/run_db_gate.mjs",
+    "test:ai-ci": "pnpm --filter @repo/web test:ai-ci",
+    "test:ai-live": "pnpm --filter @repo/web test:ai-live",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
