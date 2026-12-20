@@ -54,7 +54,6 @@ describe('security boundaries and vercel config', () => {
     const serviceRoleModule = await import('@/lib/supabase/service-role');
     expect(Object.keys(serviceRoleModule).sort()).toEqual([
       'adminRevokeGlobalSignOut',
-      'createAiParseLogViaServiceRole',
       'probeDatabaseHealth',
     ]);
 
