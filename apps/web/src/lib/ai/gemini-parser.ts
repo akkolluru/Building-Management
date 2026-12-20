@@ -83,7 +83,8 @@ const GEMINI_RESPONSE_SCHEMA = {
           amount_inr: {
             type: 'STRING',
             nullable: true,
-            description: 'Positive decimal INR string without commas or currency symbols (e.g. "12000" or "1250.50").',
+            description:
+              'Positive decimal INR string without commas or currency symbols (e.g. "12000" or "1250.50").',
           },
           payment_mode: {
             type: 'STRING',
@@ -466,9 +467,7 @@ export function sanitizeGeminiRawOutput(
       }
     } else {
       if (record.transfer_direction !== null && record.transfer_direction !== undefined) {
-        warnings.push(
-          `Entry #${idx + 1}: transfer_direction cleared for non-transfer entry.`,
-        );
+        warnings.push(`Entry #${idx + 1}: transfer_direction cleared for non-transfer entry.`);
       }
       transferDirection = null;
 
@@ -606,9 +605,7 @@ interface AttemptSuccess {
   parsedPayload: unknown;
 }
 
-type AttemptOutcome =
-  | { ok: true; value: AttemptSuccess }
-  | { ok: false; failure: AttemptFailure };
+type AttemptOutcome = { ok: true; value: AttemptSuccess } | { ok: false; failure: AttemptFailure };
 
 function isAbortError(error: unknown): boolean {
   if (error instanceof DOMException && error.name === 'AbortError') {
@@ -693,7 +690,8 @@ async function invokeGeminiModel(
 
   try {
     if (!response.ok) {
-      const retryable = response.status === 429 || (response.status >= 500 && response.status <= 599);
+      const retryable =
+        response.status === 429 || (response.status >= 500 && response.status <= 599);
       return {
         ok: false,
         failure: {
@@ -787,13 +785,13 @@ async function invokeGeminiModel(
 }
 
 function computePrimaryTimeoutMs(totalBudgetMs: number, hasFallback: boolean): number {
-  if (!hasFallback) {
+  if (!hasFallback || totalBudgetMs <= MIN_FALLBACK_BUDGET_MS) {
     return totalBudgetMs;
   }
   if (totalBudgetMs >= MAX_PRIMARY_TIMEOUT_MS + MIN_FALLBACK_BUDGET_MS) {
     return MAX_PRIMARY_TIMEOUT_MS;
   }
-  return Math.max(MIN_FALLBACK_BUDGET_MS, Math.floor(totalBudgetMs / 2));
+  return Math.min(totalBudgetMs - MIN_FALLBACK_BUDGET_MS, Math.floor(totalBudgetMs / 2));
 }
 
 /**
@@ -806,7 +804,9 @@ export async function parseWithGeminiFlash(
 ): Promise<GeminiParseSuccessResult> {
   const startedAt = Date.now();
   const totalBudgetMs =
-    typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+    typeof options?.timeoutMs === 'number' &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
       ? Math.floor(options.timeoutMs)
       : DEFAULT_TOTAL_BUDGET_MS;
 

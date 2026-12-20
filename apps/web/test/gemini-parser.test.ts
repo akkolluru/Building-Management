@@ -5,10 +5,7 @@ import {
   parseWithGeminiFlash,
   sanitizeGeminiRawOutput,
 } from '@/lib/ai/gemini-parser';
-import {
-  GeminiParseError,
-  type GeminiParseContext,
-} from '@/lib/ai/gemini-parser-types';
+import { GeminiParseError, type GeminiParseContext } from '@/lib/ai/gemini-parser-types';
 
 function makeBaseContext(overrides?: Partial<GeminiParseContext>): GeminiParseContext {
   return {
@@ -467,45 +464,167 @@ describe('parseWithGeminiFlash', () => {
     expect(result.model_name).toBe('gemini-2.0-flash');
   });
 
-  it('falls back from primary to fallback model on AbortError timeout within 16s budget', async () => {
-    const abortErr = new DOMException('The operation was aborted.', 'AbortError');
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockRejectedValueOnce(abortErr)
-      .mockResolvedValueOnce(makeGeminiHttpResponse(validPayload));
+  it('falls back from primary to fallback model after 10s primary AbortController timeout within 16s budget', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockImplementationOnce(
+          (_input, init) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => {
+                reject(new DOMException('The operation was aborted.', 'AbortError'));
+              });
+            }),
+        )
+        .mockImplementationOnce(async (_input, init) => {
+          expect(init?.signal?.aborted).toBe(false);
+          return makeGeminiHttpResponse(validPayload);
+        });
 
-    const result = await parseWithGeminiFlash(makeBaseContext(), {
-      fetchImpl: fetchMock,
-      apiKey: 'test-key',
-      primaryModel: 'gemini-2.5-flash',
-      fallbackModel: 'gemini-2.0-flash',
-      timeoutMs: 16_000,
-    });
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(result.model_name).toBe('gemini-2.0-flash');
-  });
-
-  it('throws GeminiParseError with 504 when both primary and fallback time out', async () => {
-    const abortErr = new DOMException('Aborted', 'AbortError');
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockRejectedValueOnce(abortErr)
-      .mockRejectedValueOnce(abortErr);
-
-    await expect(
-      parseWithGeminiFlash(makeBaseContext(), {
+      const parsePromise = parseWithGeminiFlash(makeBaseContext(), {
         fetchImpl: fetchMock,
         apiKey: 'test-key',
         primaryModel: 'gemini-2.5-flash',
         fallbackModel: 'gemini-2.0-flash',
         timeoutMs: 16_000,
-      }),
-    ).rejects.toMatchObject({
-      name: 'GeminiParseError',
-      statusCode: 504,
-      modelName: 'gemini-2.0-flash',
-    });
+      });
+
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      const result = await parsePromise;
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(result.model_name).toBe('gemini-2.0-flash');
+      expect(result.latency_ms).toBe(10_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('allocates remaining 6s to fallback and throws 504 when both primary (10s) and fallback (6s) time out', async () => {
+    vi.useFakeTimers();
+    try {
+      const abortOnSignal: typeof fetch = (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          });
+        });
+
+      const fetchMock = vi.fn<typeof fetch>(abortOnSignal);
+
+      const parsePromise = parseWithGeminiFlash(makeBaseContext(), {
+        fetchImpl: fetchMock,
+        apiKey: 'test-key',
+        primaryModel: 'gemini-2.5-flash',
+        fallbackModel: 'gemini-2.0-flash',
+        timeoutMs: 16_000,
+      });
+      const handledRejection = parsePromise.catch((err: unknown) => err);
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // Fallback still has 6000ms budget; at +5999ms it must not have aborted yet
+      await vi.advanceTimersByTimeAsync(5_999);
+      expect(fetchMock.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+
+      const caught = await handledRejection;
+      expect(caught).toBeInstanceOf(GeminiParseError);
+      expect(caught).toMatchObject({
+        name: 'GeminiParseError',
+        statusCode: 504,
+        modelName: 'gemini-2.0-flash',
+        latencyMs: 16_000,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('skips fallback when remaining budget is below 1000ms after primary fails', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn<typeof fetch>(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => {
+              resolve(new Response('service unavailable', { status: 503 }));
+            }, 100);
+          }),
+      );
+
+      const parsePromise = parseWithGeminiFlash(makeBaseContext(), {
+        fetchImpl: fetchMock,
+        apiKey: 'test-key',
+        primaryModel: 'gemini-2.5-flash',
+        fallbackModel: 'gemini-2.0-flash',
+        timeoutMs: 1_000,
+      });
+      const handledRejection = parsePromise.catch((err: unknown) => err);
+
+      await vi.advanceTimersByTimeAsync(100);
+      const caught = await handledRejection;
+
+      expect(caught).toBeInstanceOf(GeminiParseError);
+      expect(caught).toMatchObject({
+        name: 'GeminiParseError',
+        statusCode: 502,
+        modelName: 'gemini-2.5-flash',
+        latencyMs: 100,
+      });
+      // Remaining budget was 900ms (< 1000ms), so fallback must not be invoked
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('honors custom timeoutMs below 1000ms without clamping primary timeout up to 1000ms', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn<typeof fetch>(
+        (_input, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+            });
+          }),
+      );
+
+      const parsePromise = parseWithGeminiFlash(makeBaseContext(), {
+        fetchImpl: fetchMock,
+        apiKey: 'test-key',
+        primaryModel: 'gemini-2.5-flash',
+        fallbackModel: 'gemini-2.0-flash',
+        timeoutMs: 500,
+      });
+      const handledRejection = parsePromise.catch((err: unknown) => err);
+
+      await vi.advanceTimersByTimeAsync(499);
+      expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+
+      const caught = await handledRejection;
+      expect(caught).toBeInstanceOf(GeminiParseError);
+      expect(caught).toMatchObject({
+        name: 'GeminiParseError',
+        statusCode: 504,
+        modelName: 'gemini-2.5-flash',
+        latencyMs: 500,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('throws GeminiParseError with 502 when both primary and fallback return 503 or malformed JSON', async () => {
