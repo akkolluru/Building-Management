@@ -11,6 +11,7 @@ import {
 } from '@repo/shared';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { parseFlatOpenDues } from '@/lib/admin/manual-entry';
+import { creditBackTransactionAllocationsToOpenDues } from '@/lib/admin/transaction-mutations';
 import { formatAllocationMonthLabel, type LedgerFlatOption } from '@/lib/member/ledger';
 import { getBrowserSupabaseClient } from '@/lib/supabase/browser';
 
@@ -28,6 +29,15 @@ export interface MaintenanceAllocationEditorProps {
   amountPaise: number | null;
   currentIstMonth: string;
   initialSpokenMonths?: readonly string[];
+  /**
+   * Optional existing allocations of the transaction currently being edited.
+   * Credited back into `get_flat_open_dues` results for `selectedFlatId` so editing
+   * does not trigger false over-allocation errors.
+   */
+  creditBackAllocations?: readonly Pick<
+    MaintenanceAllocationInput,
+    'flat_id' | 'billing_month' | 'amount_paise'
+  >[];
   disabled?: boolean;
   onFlatChange: (flatId: string) => void;
   onAllocationsChange: (state: MaintenanceAllocationEditorState) => void;
@@ -39,6 +49,7 @@ export function MaintenanceAllocationEditor({
   amountPaise,
   currentIstMonth,
   initialSpokenMonths,
+  creditBackAllocations,
   disabled = false,
   onFlatChange,
   onAllocationsChange,
@@ -112,26 +123,36 @@ export function MaintenanceAllocationEditor({
     };
   }, [selectedFlatId]);
 
+  const effectiveOpenDues = useMemo(
+    () =>
+      creditBackTransactionAllocationsToOpenDues(
+        openDues,
+        creditBackAllocations ?? [],
+        selectedFlatId,
+      ),
+    [creditBackAllocations, openDues, selectedFlatId],
+  );
+
   const duesByMonth = useMemo(() => {
     const map = new Map<string, FlatOpenDueDto>();
-    for (const due of openDues) {
+    for (const due of effectiveOpenDues) {
       map.set(due.billing_month, due);
     }
     return map;
-  }, [openDues]);
+  }, [effectiveOpenDues]);
 
   const selectableOpenMonths = useMemo(
-    () => openDues.filter((due) => !due.is_exempt && due.pending_paise > 0),
-    [openDues],
+    () => effectiveOpenDues.filter((due) => !due.is_exempt && due.pending_paise > 0),
+    [effectiveOpenDues],
   );
 
   // Filter any stale spokenMonths that are not in the newly loaded flat's open dues.
   const effectiveSpokenMonths = useMemo(() => {
-    if (spokenMonths.length === 0 || openDues.length === 0) {
+    if (spokenMonths.length === 0 || effectiveOpenDues.length === 0) {
       return [];
     }
     return spokenMonths.filter((ym) => duesByMonth.has(ym));
-  }, [duesByMonth, openDues.length, spokenMonths]);
+  }, [duesByMonth, effectiveOpenDues.length, spokenMonths]);
 
   const computed = useMemo<MaintenanceAllocationEditorState>(() => {
     if (!selectedFlatId) {
@@ -178,7 +199,7 @@ export function MaintenanceAllocationEditor({
       const split = splitMaintenanceAllocations({
         amountPaise,
         spokenMonths: effectiveSpokenMonths,
-        openDues,
+        openDues: effectiveOpenDues,
         currentIstMonth,
       });
 
@@ -219,10 +240,10 @@ export function MaintenanceAllocationEditor({
   }, [
     amountPaise,
     currentIstMonth,
+    effectiveOpenDues,
     effectiveSpokenMonths,
     isLoading,
     loadError,
-    openDues,
     selectedFlatId,
   ]);
 

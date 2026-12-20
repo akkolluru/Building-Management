@@ -1,7 +1,8 @@
 'use client';
 
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { formatIstTimestamp, parseAdminDismissFlagError } from '@/lib/admin/ledger';
+import { formatIstTimestamp } from '@/lib/admin/ledger';
+import { parseTransactionMutationError } from '@/lib/admin/transaction-mutations';
 import {
   formatLedgerDateIst,
   formatSignedLedgerAmount,
@@ -98,7 +99,10 @@ export function DismissFlagDialog({
       });
 
       if (error) {
-        const parsedError = parseAdminDismissFlagError(error);
+        const parsedError = parseTransactionMutationError(
+          error,
+          'Could not dismiss the flag. Please try again.',
+        );
         setIsVersionConflict(parsedError.isVersionConflict);
         setSubmitError(parsedError.message);
         return;
@@ -184,7 +188,7 @@ export function DismissFlagDialog({
                   onClick={() => void handleReloadAndClose()}
                   data-testid="dismiss-flag-reload-button"
                 >
-                  Reload Latest Ledger
+                  Reload latest
                 </button>
               </div>
             ) : null}
