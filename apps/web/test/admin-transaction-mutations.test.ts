@@ -412,7 +412,11 @@ describe('buildEditTransactionPayload validation & RPC wrappers', () => {
     }
 
     const validTransfer = buildEditTransactionPayload({
-      transaction: { category_id: CAT_WATER_TANKER, category_slug: 'water_tanker', deleted_at: null },
+      transaction: {
+        category_id: CAT_WATER_TANKER,
+        category_slug: 'water_tanker',
+        deleted_at: null,
+      },
       draft: {
         type: 'transfer',
         transfer_direction: 'bank_to_cash',

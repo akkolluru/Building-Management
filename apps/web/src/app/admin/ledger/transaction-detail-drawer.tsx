@@ -420,7 +420,10 @@ export function TransactionDetailDrawer({
             {/* Audit Trail Deep-Link (WEB-15) */}
             <div className="actions-row">
               <Link
-                href={buildAuditTrailHref({ entity_type: 'transaction', entity_id: transaction.id })}
+                href={buildAuditTrailHref({
+                  entity_type: 'transaction',
+                  entity_id: transaction.id,
+                })}
                 className="btn btn-secondary btn-sm"
                 data-testid="drawer-audit-trail-link"
               >

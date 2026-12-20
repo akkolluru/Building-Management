@@ -178,8 +178,9 @@ export function RestoreTransactionDialog({
             </p>
             {transaction.deleted_at ? (
               <p className="admin-flag-note-quote">
-                Previously deleted by {resolveDisplayName(transaction.deleted_by, displayNameLookup)}{' '}
-                ({formatIstTimestamp(transaction.deleted_at)}):{' '}
+                Previously deleted by{' '}
+                {resolveDisplayName(transaction.deleted_by, displayNameLookup)} (
+                {formatIstTimestamp(transaction.deleted_at)}):{' '}
                 {transaction.delete_reason?.trim() || 'No reason recorded'}
               </p>
             ) : null}

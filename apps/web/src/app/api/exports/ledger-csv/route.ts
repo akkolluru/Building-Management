@@ -123,10 +123,7 @@ function getMonthDateBounds(month: string): { start: string; end: string } {
 }
 
 function escapeIlikePattern(search: string): string {
-  const escaped = search
-    .replaceAll('\\', '\\\\')
-    .replaceAll('%', '\\%')
-    .replaceAll('_', '\\_');
+  const escaped = search.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_');
   return `%${escaped}%`;
 }
 
@@ -204,7 +201,10 @@ function resolveExportFilename(filter: LedgerFilter): string {
   return `ledger-${getTodayIst()}.csv`;
 }
 
-function mapLedgerQueryError(error: { code?: string | null; message?: string | null }): NextResponse {
+function mapLedgerQueryError(error: {
+  code?: string | null;
+  message?: string | null;
+}): NextResponse {
   if (error.code === '42501') {
     return jsonNoStore({ error: 'Forbidden: insufficient permissions.' }, { status: 403 });
   }
@@ -288,12 +288,7 @@ export async function GET(request: Request): Promise<NextResponse> {
 
       const from = pageCount * EXPORT_PAGE_SIZE;
       const to = from + EXPORT_PAGE_SIZE - 1;
-      const nextPageRes = await buildFilteredTransactionsPageQuery(
-        auth.supabase,
-        filter,
-        from,
-        to,
-      );
+      const nextPageRes = await buildFilteredTransactionsPageQuery(auth.supabase, filter, from, to);
 
       if (nextPageRes.error) {
         return mapLedgerQueryError(nextPageRes.error);

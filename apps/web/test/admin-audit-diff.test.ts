@@ -282,11 +282,7 @@ describe('fetchAuditLogsPage', () => {
         return builder;
       },
       then: (
-        onFulfilled: (value: {
-          data: AuditLogRow[];
-          error: null;
-          count: number;
-        }) => unknown,
+        onFulfilled: (value: { data: AuditLogRow[]; error: null; count: number }) => unknown,
       ) =>
         Promise.resolve({
           data: [sampleRow],

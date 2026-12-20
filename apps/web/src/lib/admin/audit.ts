@@ -302,7 +302,8 @@ export async function fetchAuditLogsPage(
   pageSize = AUDIT_PAGE_SIZE,
 ): Promise<AuditPageResult> {
   const safePage = Number.isInteger(page) && page >= 1 ? page : 1;
-  const safePageSize = Number.isInteger(pageSize) && pageSize >= 1 ? Math.min(pageSize, 100) : AUDIT_PAGE_SIZE;
+  const safePageSize =
+    Number.isInteger(pageSize) && pageSize >= 1 ? Math.min(pageSize, 100) : AUDIT_PAGE_SIZE;
   const from = (safePage - 1) * safePageSize;
   const to = from + safePageSize - 1;
 
@@ -415,7 +416,10 @@ function annotateNestedPaiseValues(value: unknown): unknown {
   return value;
 }
 
-function formatFieldDisplay(value: unknown, isPaiseField: boolean): {
+function formatFieldDisplay(
+  value: unknown,
+  isPaiseField: boolean,
+): {
   display: string;
   inr: string | null;
 } {

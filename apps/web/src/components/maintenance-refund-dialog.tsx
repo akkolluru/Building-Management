@@ -7,15 +7,7 @@ import {
   type PaymentMode,
   paiseToDecimalString,
 } from '@repo/shared';
-import {
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getClosedMonthWarning } from '@/lib/admin/manual-entry';
 import {
   buildReversingAllocations,
@@ -47,10 +39,7 @@ export interface MaintenanceRefundDialogProps {
   onSuccess: (result: MaintenanceRefundSuccessPayload) => Promise<void> | void;
 }
 
-function buildDefaultDescription(
-  flats: readonly LedgerFlatOption[],
-  flatId: string,
-): string {
+function buildDefaultDescription(flats: readonly LedgerFlatOption[], flatId: string): string {
   const flat = flats.find((item) => item.id === flatId);
   return flat ? `Maintenance refund for Flat ${flat.flat_number}` : '';
 }
@@ -275,9 +264,7 @@ export function MaintenanceRefundDialog({
     }
   }
 
-  function focusInvalidField(
-    field: keyof Omit<MaintenanceRefundFieldErrors, 'monthErrors'>,
-  ) {
+  function focusInvalidField(field: keyof Omit<MaintenanceRefundFieldErrors, 'monthErrors'>) {
     switch (field) {
       case 'flatId':
         flatSelectRef.current?.focus();
@@ -464,9 +451,7 @@ export function MaintenanceRefundDialog({
               </div>
               <div className="refund-total-badge" data-testid="refund-live-total">
                 <span className="detail-tile-label">Total Refund Debit</span>
-                <strong className="tabular-amount">
-                  {formatPaiseToInr(liveTotalRefundPaise)}
-                </strong>
+                <strong className="tabular-amount">{formatPaiseToInr(liveTotalRefundPaise)}</strong>
               </div>
             </div>
 
@@ -515,12 +500,8 @@ export function MaintenanceRefundDialog({
                           key={month.billing_month}
                           data-testid={`refund-month-row-${month.billing_month}`}
                         >
-                          <th scope="row">
-                            {formatAllocationMonthLabel(month.billing_month)}
-                          </th>
-                          <td className="tabular-amount">
-                            {formatPaiseToInr(month.due_paise)}
-                          </td>
+                          <th scope="row">{formatAllocationMonthLabel(month.billing_month)}</th>
+                          <td className="tabular-amount">{formatPaiseToInr(month.due_paise)}</td>
                           <td
                             className="tabular-amount"
                             data-testid={`refund-month-paid-${month.billing_month}`}

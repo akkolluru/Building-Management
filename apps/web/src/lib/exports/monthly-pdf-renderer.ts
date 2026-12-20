@@ -753,11 +753,16 @@ function renderSection2IncomeExpenseAndCategories(
   ctx.y -= 15;
 
   if (sortedCategories.length === 0) {
-    ctx.drawText('No categorized income or expense transactions in this period.', MARGIN_X, ctx.y - 10, {
-      font: ctx.fontRegular,
-      size: 8.5,
-      color: COLORS.inkMuted,
-    });
+    ctx.drawText(
+      'No categorized income or expense transactions in this period.',
+      MARGIN_X,
+      ctx.y - 10,
+      {
+        font: ctx.fontRegular,
+        size: 8.5,
+        color: COLORS.inkMuted,
+      },
+    );
     ctx.y -= 20;
     return;
   }
@@ -928,10 +933,7 @@ function renderSection4ClosingBalances(ctx: PdfLayoutContext, data: MonthlyState
   ]);
 }
 
-function renderMaintenanceGridTable(
-  ctx: PdfLayoutContext,
-  grid: FlatMaintenanceGridDto,
-): void {
+function renderMaintenanceGridTable(ctx: PdfLayoutContext, grid: FlatMaintenanceGridDto): void {
   const cols = {
     flat: 38,
     resident: 124,
@@ -1196,36 +1198,40 @@ function renderReconciliationFootnote(ctx: PdfLayoutContext, data: MonthlyStatem
   const rec = data.summary.reconciliation;
   const monthLabel = formatStatementMonth(data.month);
 
-  const lines: ReadonlyArray<{ label: string; value: string; bold?: boolean; highlight?: boolean }> =
-    [
-      {
-        label: 'Cash Maintenance Credits',
-        value: formatPaiseToInr(rec.cash_maintenance_credits_paise),
-      },
-      {
-        label: 'Less: Maintenance Refunds',
-        value: formatPaiseToInr(rec.cash_maintenance_refunds_paise),
-      },
-      {
-        label: '= Net Cash Maintenance',
-        value: formatPaiseToInr(rec.net_cash_maintenance_paise),
-        bold: true,
-      },
-      {
-        label: `Minus: Net Arrears/Advances in ${monthLabel} for Other Months (Prior: ${formatPaiseToInr(rec.in_month_for_prior_months_net_paise)}, Future: ${formatPaiseToInr(rec.in_month_for_future_months_net_paise)})`,
-        value: formatPaiseToInr(rec.in_month_for_other_months_net_paise),
-      },
-      {
-        label: `Plus: Net Prior/Subsequent-Month Payments/Refunds for ${monthLabel} (Prior: ${formatPaiseToInr(rec.prior_months_for_month_net_paise)}, Future: ${formatPaiseToInr(rec.future_months_for_month_net_paise)})`,
-        value: formatPaiseToInr(rec.other_months_for_month_net_paise),
-      },
-      {
-        label: `= Table Net Collected for ${monthLabel}`,
-        value: formatPaiseToInr(rec.table_net_collected_paise),
-        bold: true,
-        highlight: true,
-      },
-    ];
+  const lines: ReadonlyArray<{
+    label: string;
+    value: string;
+    bold?: boolean;
+    highlight?: boolean;
+  }> = [
+    {
+      label: 'Cash Maintenance Credits',
+      value: formatPaiseToInr(rec.cash_maintenance_credits_paise),
+    },
+    {
+      label: 'Less: Maintenance Refunds',
+      value: formatPaiseToInr(rec.cash_maintenance_refunds_paise),
+    },
+    {
+      label: '= Net Cash Maintenance',
+      value: formatPaiseToInr(rec.net_cash_maintenance_paise),
+      bold: true,
+    },
+    {
+      label: `Minus: Net Arrears/Advances in ${monthLabel} for Other Months (Prior: ${formatPaiseToInr(rec.in_month_for_prior_months_net_paise)}, Future: ${formatPaiseToInr(rec.in_month_for_future_months_net_paise)})`,
+      value: formatPaiseToInr(rec.in_month_for_other_months_net_paise),
+    },
+    {
+      label: `Plus: Net Prior/Subsequent-Month Payments/Refunds for ${monthLabel} (Prior: ${formatPaiseToInr(rec.prior_months_for_month_net_paise)}, Future: ${formatPaiseToInr(rec.future_months_for_month_net_paise)})`,
+      value: formatPaiseToInr(rec.other_months_for_month_net_paise),
+    },
+    {
+      label: `= Table Net Collected for ${monthLabel}`,
+      value: formatPaiseToInr(rec.table_net_collected_paise),
+      bold: true,
+      highlight: true,
+    },
+  ];
 
   const labelMaxW = CONTENT_WIDTH - 122;
   const wrappedEntries = lines.map((entry) => ({
@@ -1352,11 +1358,7 @@ function formatTransactionTypeMode(tx: MonthlyStatementTransactionRow): string[]
 
   const typeLabel = tx.type === 'credit' ? 'Credit' : 'Debit';
   const modeLabel =
-    tx.payment_mode === 'cash'
-      ? 'Cash'
-      : tx.payment_mode === 'upi_bank'
-        ? 'Bank / UPI'
-        : '—';
+    tx.payment_mode === 'cash' ? 'Cash' : tx.payment_mode === 'upi_bank' ? 'Bank / UPI' : '—';
   return [typeLabel, modeLabel];
 }
 
@@ -1475,7 +1477,12 @@ function renderSection6Transactions(ctx: PdfLayoutContext, data: MonthlyStatemen
       fontSize,
       cols.description - 8,
     );
-    const byLines = ctx.wrapText(tx.created_by_name, ctx.fontRegular, fontSize, cols.recordedBy - 8);
+    const byLines = ctx.wrapText(
+      tx.created_by_name,
+      ctx.fontRegular,
+      fontSize,
+      cols.recordedBy - 8,
+    );
 
     const maxLines = Math.max(
       typeModeLines.length,
@@ -1510,11 +1517,7 @@ function renderSection6Transactions(ctx: PdfLayoutContext, data: MonthlyStatemen
     x += cols.date;
 
     const typeColor =
-      tx.type === 'credit'
-        ? COLORS.positive
-        : tx.type === 'debit'
-          ? COLORS.negative
-          : COLORS.brand;
+      tx.type === 'credit' ? COLORS.positive : tx.type === 'debit' ? COLORS.negative : COLORS.brand;
 
     typeModeLines.forEach((line, lIdx) => {
       ctx.drawText(line, x + 4, firstLineY - lIdx * lineH, {

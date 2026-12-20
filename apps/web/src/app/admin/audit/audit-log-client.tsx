@@ -114,8 +114,7 @@ export function AuditLogClient({
   const activeFilterCount = useMemo(() => countActiveFilters(appliedFilters), [appliedFilters]);
 
   const totalPages = Math.max(1, Math.ceil(pageData.totalCount / pageData.pageSize));
-  const rangeStart =
-    pageData.rows.length === 0 ? 0 : (pageData.page - 1) * pageData.pageSize + 1;
+  const rangeStart = pageData.rows.length === 0 ? 0 : (pageData.page - 1) * pageData.pageSize + 1;
   const rangeEnd = rangeStart === 0 ? 0 : rangeStart + pageData.rows.length - 1;
 
   async function loadAuditPage(nextFilters: AuditFilters, nextPage: number): Promise<void> {
@@ -412,7 +411,9 @@ export function AuditLogClient({
                   return (
                     <Fragment key={row.id}>
                       <tr
-                        className={isExpanded ? 'audit-log-row audit-log-row--expanded' : 'audit-log-row'}
+                        className={
+                          isExpanded ? 'audit-log-row audit-log-row--expanded' : 'audit-log-row'
+                        }
                         data-testid={`audit-row-${row.id}`}
                       >
                         <td data-label="Timestamp (IST)" className="tabular-amount">
@@ -455,7 +456,10 @@ export function AuditLogClient({
                         </td>
                       </tr>
                       {isExpanded ? (
-                        <tr className="audit-diff-expand-row" data-testid={`audit-diff-row-${row.id}`}>
+                        <tr
+                          className="audit-diff-expand-row"
+                          data-testid={`audit-diff-row-${row.id}`}
+                        >
                           <td colSpan={6}>
                             <AuditDiffViewer
                               beforeJson={row.before_json}

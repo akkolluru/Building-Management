@@ -160,11 +160,7 @@ function renderFieldRow(entry: AuditDiffEntry) {
   );
 }
 
-export function AuditDiffViewer({
-  beforeJson,
-  afterJson,
-  flatNumberLookup,
-}: AuditDiffViewerProps) {
+export function AuditDiffViewer({ beforeJson, afterJson, flatNumberLookup }: AuditDiffViewerProps) {
   const [showUnchanged, setShowUnchanged] = useState(false);
   const [showRawJson, setShowRawJson] = useState(false);
 
@@ -210,9 +206,7 @@ export function AuditDiffViewer({
               onClick={() => setShowUnchanged((prev) => !prev)}
               data-testid="audit-toggle-unchanged"
             >
-              {showUnchanged
-                ? 'Hide unchanged fields'
-                : `Show unchanged (${diff.unchangedCount})`}
+              {showUnchanged ? 'Hide unchanged fields' : `Show unchanged (${diff.unchangedCount})`}
             </button>
           ) : null}
           <button

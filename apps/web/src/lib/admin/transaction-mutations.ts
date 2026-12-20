@@ -40,8 +40,7 @@ export interface TransactionMutationErrorResult {
 }
 
 export type TransactionMutationResult<T = unknown> =
-  | { ok: true; data: T }
-  | { ok: false; isVersionConflict: boolean; message: string };
+  { ok: true; data: T } | { ok: false; isVersionConflict: boolean; message: string };
 
 export interface EditTransactionDraft extends ManualEntryDraft {
   reason: string;

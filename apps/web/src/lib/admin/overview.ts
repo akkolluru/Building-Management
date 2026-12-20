@@ -350,8 +350,7 @@ export async function downloadAuthenticatedExport(
     trigger(blob, filename);
     return { ok: true, filename };
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : 'Failed to save downloaded export file.';
+    const message = err instanceof Error ? err.message : 'Failed to save downloaded export file.';
     return { ok: false, error: message };
   }
 }

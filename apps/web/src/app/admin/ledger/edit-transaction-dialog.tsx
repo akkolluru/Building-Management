@@ -10,15 +10,7 @@ import {
   type TransactionType,
   type TransferDirection,
 } from '@repo/shared';
-import {
-  type FormEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   MaintenanceAllocationEditor,
   type MaintenanceAllocationEditorState,
@@ -34,11 +26,7 @@ import {
   isMaintenanceRefundTransaction,
   MAINTENANCE_REFUND_EDIT_LOCK_MESSAGE,
 } from '@/lib/admin/transaction-mutations';
-import type {
-  LedgerCategoryOption,
-  LedgerFlatOption,
-  LedgerItemDto,
-} from '@/lib/member/ledger';
+import type { LedgerCategoryOption, LedgerFlatOption, LedgerItemDto } from '@/lib/member/ledger';
 import { getBrowserSupabaseClient } from '@/lib/supabase/browser';
 
 interface EditTransactionDialogProps {
@@ -233,9 +221,7 @@ export function EditTransactionDialog({
     const keepCurrent =
       transaction.category_id !== null &&
       nextCategories.some((cat) => cat.id === transaction.category_id);
-    const nextCategoryId = keepCurrent
-      ? transaction.category_id!
-      : (nextCategories[0]?.id ?? '');
+    const nextCategoryId = keepCurrent ? transaction.category_id! : (nextCategories[0]?.id ?? '');
 
     setDraft((prev) => ({
       ...prev,
@@ -604,11 +590,7 @@ export function EditTransactionDialog({
                   </p>
                 ) : null}
                 {fieldErrors.category_id ? (
-                  <p
-                    id={categoryErrorId}
-                    className="field-error"
-                    data-testid="edit-category-error"
-                  >
+                  <p id={categoryErrorId} className="field-error" data-testid="edit-category-error">
                     {fieldErrors.category_id}
                   </p>
                 ) : null}

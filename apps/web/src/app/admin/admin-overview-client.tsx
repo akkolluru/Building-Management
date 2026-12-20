@@ -79,7 +79,9 @@ function CategoryBreakdownPanel({
                   <span className="overview-category-name">{item.name}</span>
                   <span className="overview-category-amount">
                     {formatPaiseToInr(item.totalPaise)}{' '}
-                    <span className="overview-category-share">({item.sharePercent.toFixed(1)}%)</span>
+                    <span className="overview-category-share">
+                      ({item.sharePercent.toFixed(1)}%)
+                    </span>
                   </span>
                 </div>
                 <div className="overview-category-bar-track" aria-hidden="true">
@@ -120,10 +122,7 @@ export function AdminOverviewClient({
   const asOfDateLabel = formatAsOfDateIst(liveBalances.as_of_date);
   const openingDateLabel = formatAsOfDateIst(openingBalanceDate);
 
-  const negativeWarnings = useMemo(
-    () => buildNegativeBucketWarnings(liveBalances),
-    [liveBalances],
-  );
+  const negativeWarnings = useMemo(() => buildNegativeBucketWarnings(liveBalances), [liveBalances]);
 
   const hasNegativeBucket =
     liveBalances.has_negative_cash || liveBalances.has_negative_bank || negativeWarnings.length > 0;
@@ -323,20 +322,15 @@ export function AdminOverviewClient({
               onChange={(event) => handleMonthChange(event.target.value)}
             >
               {monthOptions.map((option) => (
-                <option
-                  key={option.value}
-                  value={option.value}
-                  disabled={option.isPreInception}
-                >
-                  {option.label} ({option.value})
-                  {option.isPreInception ? ' — Pre-inception' : ''}
+                <option key={option.value} value={option.value} disabled={option.isPreInception}>
+                  {option.label} ({option.value}){option.isPreInception ? ' — Pre-inception' : ''}
                 </option>
               ))}
             </select>
             {hasDisabledPreInceptionOptions ? (
               <p className="overview-control-hint">
-                Months before the opening balance date ({openingDateLabel}) are disabled for
-                monthly statements.
+                Months before the opening balance date ({openingDateLabel}) are disabled for monthly
+                statements.
               </p>
             ) : null}
           </div>
@@ -426,9 +420,7 @@ export function AdminOverviewClient({
             <span className="detail-tile-value" data-testid="overview-pending-dues">
               {maintenanceGrid ? formatPaiseToInr(maintenanceGrid.total_pending_dues_paise) : 'N/A'}
             </span>
-            <span className="overview-tile-subtext">
-              Unpaid balance for {selectedMonthLabel}
-            </span>
+            <span className="overview-tile-subtext">Unpaid balance for {selectedMonthLabel}</span>
           </div>
 
           <div className="detail-tile">
@@ -603,9 +595,7 @@ export function AdminOverviewClient({
                     <td>
                       {point.isPreInception ? '—' : formatPaiseToInr(point.totalCreditsPaise)}
                     </td>
-                    <td>
-                      {point.isPreInception ? '—' : formatPaiseToInr(point.totalDebitsPaise)}
-                    </td>
+                    <td>{point.isPreInception ? '—' : formatPaiseToInr(point.totalDebitsPaise)}</td>
                   </tr>
                 ))}
               </tbody>

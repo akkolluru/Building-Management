@@ -143,7 +143,9 @@ export class MonthlyStatementTieOutError extends Error {
   readonly discrepancies: readonly string[];
 
   constructor(discrepancies: readonly string[]) {
-    super(`Monthly statement tie-out failed (${discrepancies.length}): ${discrepancies.join('; ')}`);
+    super(
+      `Monthly statement tie-out failed (${discrepancies.length}): ${discrepancies.join('; ')}`,
+    );
     this.name = 'MonthlyStatementTieOutError';
     this.discrepancies = [...discrepancies];
   }

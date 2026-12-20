@@ -443,7 +443,9 @@ describe('GET /api/exports/monthly-pdf', () => {
       response: jsonNoStore({ error: 'Unauthorized: authentication required' }, { status: 401 }),
     });
 
-    const res = await GET(new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'));
+    const res = await GET(
+      new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'),
+    );
     expect(res.status).toBe(401);
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     expect(mockRenderMonthlyStatementPdf).not.toHaveBeenCalled();
@@ -455,7 +457,9 @@ describe('GET /api/exports/monthly-pdf', () => {
       response: jsonNoStore({ error: 'Forbidden: insufficient role permissions' }, { status: 403 }),
     });
 
-    const res = await GET(new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'));
+    const res = await GET(
+      new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'),
+    );
     expect(res.status).toBe(403);
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     expect(mockRequireApiRole).toHaveBeenCalledWith(expect.any(Request), ['admin']);
@@ -491,7 +495,9 @@ describe('GET /api/exports/monthly-pdf', () => {
     });
     mockAdminAuth(supabase);
 
-    const res = await GET(new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-03'));
+    const res = await GET(
+      new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-03'),
+    );
     expect(res.status).toBe(400);
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     const body = (await res.json()) as { error: string };
@@ -504,10 +510,14 @@ describe('GET /api/exports/monthly-pdf', () => {
     const { supabase, rangeCalls } = createMockSupabase();
     mockAdminAuth(supabase);
 
-    const res = await GET(new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'));
+    const res = await GET(
+      new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'),
+    );
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/pdf');
-    expect(res.headers.get('content-disposition')).toBe('attachment; filename="statement-2026-10.pdf"');
+    expect(res.headers.get('content-disposition')).toBe(
+      'attachment; filename="statement-2026-10.pdf"',
+    );
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     expect(res.headers.get('pragma')).toBe('no-cache');
     expect(res.headers.get('vary')).toBe('Authorization, Cookie');
@@ -574,7 +584,9 @@ describe('GET /api/exports/monthly-pdf', () => {
     });
     mockAdminAuth(supabase);
 
-    const res = await GET(new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-04'));
+    const res = await GET(
+      new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-04'),
+    );
     expect(res.status).toBe(200);
     expect(rpcSpy).not.toHaveBeenCalledWith('get_flat_maintenance_grid', expect.anything());
 
@@ -590,7 +602,9 @@ describe('GET /api/exports/monthly-pdf', () => {
     const { supabase } = createMockSupabase({ summary: corruptedSummary });
     mockAdminAuth(supabase);
 
-    const res = await GET(new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'));
+    const res = await GET(
+      new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'),
+    );
     expect(res.status).toBe(500);
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     const body = (await res.json()) as { error: string };
@@ -609,7 +623,9 @@ describe('GET /api/exports/monthly-pdf', () => {
     const { supabase } = createMockSupabase({ summary: corruptedSummary });
     mockAdminAuth(supabase);
 
-    const res = await GET(new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'));
+    const res = await GET(
+      new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'),
+    );
     expect(res.status).toBe(500);
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     expect(mockRenderMonthlyStatementPdf).not.toHaveBeenCalled();
@@ -624,7 +640,9 @@ describe('GET /api/exports/monthly-pdf', () => {
     const { supabase } = createMockSupabase({ transactions });
     mockAdminAuth(supabase);
 
-    const res = await GET(new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'));
+    const res = await GET(
+      new Request('http://127.0.0.1:3000/api/exports/monthly-pdf?month=2026-10'),
+    );
     expect(res.status).toBe(500);
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     expect(mockRenderMonthlyStatementPdf).not.toHaveBeenCalled();
