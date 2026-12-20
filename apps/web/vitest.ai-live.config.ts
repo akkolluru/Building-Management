@@ -12,7 +12,7 @@ export default defineConfig({
     environment: 'node',
     include: ['test/ai-eval/ai-eval-live.live.ts'],
     exclude: ['e2e/**', 'node_modules/**', '.next/**'],
-    testTimeout: 180_000,
+    testTimeout: 900_000,
     hookTimeout: 30_000,
   },
 });

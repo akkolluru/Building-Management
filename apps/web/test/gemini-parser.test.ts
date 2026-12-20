@@ -75,7 +75,7 @@ describe('buildGeminiSystemInstruction & buildGeminiRequestBody', () => {
 
     // Structured JSON generation config
     expect(body.generationConfig).toMatchObject({
-      temperature: 0.1,
+      temperature: 0,
       responseMimeType: 'application/json',
     });
   });
