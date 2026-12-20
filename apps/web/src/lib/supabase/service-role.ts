@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { UuidSchema } from '@repo/shared';
+import { type AiInputMode, type AiParseLogRow, UuidSchema } from '@repo/shared';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getPublicSupabaseEnv } from '@/lib/env';
 import { getServiceRoleKey } from '@/lib/server-env';
@@ -185,10 +185,59 @@ export async function probeDatabaseHealth(): Promise<void> {
   }
 }
 
+export interface CreateAiParseLogParams {
+  p_created_by: string;
+  p_client_request_id: string;
+  p_input_mode: AiInputMode;
+  p_status: 'parsed' | 'failed';
+  p_parsed_entry_count: number;
+  p_audio_storage_path: string | null;
+  p_raw_text_input: string | null;
+  p_transcript: string | null;
+  p_raw_ai_response: Record<string, unknown> | null;
+  p_model_name: string | null;
+  p_latency_ms: number | null;
+  p_error_message: string | null;
+}
+
+/**
+ * Authorized service_role Site 3 (Sprint 7 `API-04`):
+ * Persists a verified or failed `ai_parse_logs` row via `service_role`-only RPC
+ * `public.create_ai_parse_log(...)` strictly after server-side Gemini processing.
+ */
+export async function createAiParseLogViaServiceRole(
+  params: CreateAiParseLogParams,
+): Promise<AiParseLogRow> {
+  const parsedUserId = UuidSchema.safeParse(params.p_created_by);
+  if (!parsedUserId.success) {
+    throw new Error('p_created_by must be a valid UUID.');
+  }
+  const parsedReqId = UuidSchema.safeParse(params.p_client_request_id);
+  if (!parsedReqId.success) {
+    throw new Error('p_client_request_id must be a valid UUID.');
+  }
+
+  const adminClient = createServiceRoleClient();
+  const { data, error } = await adminClient.rpc('create_ai_parse_log', params);
+
+  if (error) {
+    const rpcErr = new Error(`create_ai_parse_log RPC failed: ${error.message}`) as Error & {
+      code?: string;
+    };
+    if (error.code) {
+      rpcErr.code = error.code;
+    }
+    throw rpcErr;
+  }
+
+  if (!data || typeof data !== 'object') {
+    throw new Error('create_ai_parse_log RPC returned an empty or invalid payload.');
+  }
+
+  return data as AiParseLogRow;
+}
+
 /*
- * Authorized service_role Site 3 (Sprint 7 `AI-01` / `AI-02`):
- * `create_ai_parse_log` server-side Gemini parse log write, rate-limit check, and voice-note fetch/purge.
- *
  * Authorized service_role Site 4 (Sprint 8 `OPS-02`):
  * `/api/cron/cleanup-orphans` orphaned Storage object cleanup (`receipts`, `voice-notes`).
  */

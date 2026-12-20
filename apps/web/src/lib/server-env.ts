@@ -23,3 +23,30 @@ export function getCronSecret(): string {
   }
   return value;
 }
+
+export interface GeminiEnvConfig {
+  apiKey: string;
+  primaryModel: string;
+  fallbackModel: string;
+}
+
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-2.0-flash';
+
+/**
+ * Reads and validates Gemini API server configuration at runtime.
+ * Fails closed if GEMINI_API_KEY is missing or whitespace-only.
+ */
+export function getGeminiConfig(): GeminiEnvConfig {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('Missing or empty GEMINI_API_KEY environment variable.');
+  }
+  const primaryModel = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  const fallbackModel = process.env.GEMINI_FALLBACK_MODEL?.trim() || DEFAULT_GEMINI_FALLBACK_MODEL;
+  return {
+    apiKey,
+    primaryModel,
+    fallbackModel,
+  };
+}
