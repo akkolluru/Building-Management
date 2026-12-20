@@ -42,6 +42,7 @@ describe('security boundaries and vercel config', () => {
       if (relative !== 'lib/server-env.ts') {
         expect(content).not.toMatch(/process\.env\.SUPABASE_SERVICE_ROLE_KEY/);
         expect(content).not.toMatch(/process\.env\.CRON_SECRET/);
+        expect(content).not.toMatch(/process\.env\.GEMINI_API_KEY/);
       }
 
       if (relative !== 'lib/supabase/service-role.ts' && relative !== 'lib/server-env.ts') {
@@ -54,6 +55,7 @@ describe('security boundaries and vercel config', () => {
     const serviceRoleModule = await import('@/lib/supabase/service-role');
     expect(Object.keys(serviceRoleModule).sort()).toEqual([
       'adminRevokeGlobalSignOut',
+      'createAiParseLogViaServiceRole',
       'probeDatabaseHealth',
     ]);
 
