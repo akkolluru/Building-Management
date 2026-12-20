@@ -11,6 +11,7 @@ import {
   YearMonthSchema,
 } from '@repo/shared';
 import { z } from 'zod';
+import { isVersionConflictError } from '@/lib/admin/transaction-mutations';
 import {
   EMPTY_LEDGER_FILTER_DRAFT,
   type LedgerAllocationDto,
@@ -324,10 +325,9 @@ export function parseFlaggedTransactions(raw: unknown): LedgerItemDto[] {
 export function parseAdminDismissFlagError(
   error: { code?: string | null; message?: string | null } | null | undefined,
 ): DismissFlagErrorResult {
-  const code = error?.code?.trim() ?? '';
   const rawMessage = error?.message?.trim() ?? '';
 
-  if (code === '40001' || /version mismatch/i.test(rawMessage)) {
+  if (isVersionConflictError(error)) {
     return {
       isVersionConflict: true,
       message:

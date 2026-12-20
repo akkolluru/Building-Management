@@ -16,7 +16,11 @@ import {
   type AttachedReceiptPatch,
 } from '@/app/admin/ledger/append-receipt-control';
 import { DismissFlagDialog } from '@/app/admin/ledger/dismiss-flag-dialog';
+import { EditTransactionDialog } from '@/app/admin/ledger/edit-transaction-dialog';
+import { FlagTransactionDialog } from '@/app/admin/ledger/flag-transaction-dialog';
 import { ManualEntryDialog } from '@/app/admin/ledger/manual-entry-dialog';
+import { RestoreTransactionDialog } from '@/app/admin/ledger/restore-transaction-dialog';
+import { SoftDeleteTransactionDialog } from '@/app/admin/ledger/soft-delete-transaction-dialog';
 import { TransactionDetailDrawer } from '@/app/admin/ledger/transaction-detail-drawer';
 import {
   MaintenanceRefundDialog,
@@ -33,6 +37,10 @@ import {
   serializeAdminLedgerFilter,
 } from '@/lib/admin/ledger';
 import type { AdminLedgerSettings } from '@/lib/admin/manual-entry';
+import {
+  isMaintenanceRefundTransaction,
+  MAINTENANCE_REFUND_EDIT_LOCK_MESSAGE,
+} from '@/lib/admin/transaction-mutations';
 import {
   formatAllocationMonthLabel,
   formatLedgerDateIst,
@@ -108,6 +116,10 @@ export function AdminLedgerClient({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [selectedTransaction, setSelectedTransaction] = useState<LedgerItemDto | null>(null);
   const [dismissTarget, setDismissTarget] = useState<LedgerItemDto | null>(null);
+  const [editTarget, setEditTarget] = useState<LedgerItemDto | null>(null);
+  const [softDeleteTarget, setSoftDeleteTarget] = useState<LedgerItemDto | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<LedgerItemDto | null>(null);
+  const [flagTarget, setFlagTarget] = useState<LedgerItemDto | null>(null);
   const [isManualEntryOpen, setIsManualEntryOpen] = useState(false);
   const [isRefundDialogOpen, setIsRefundDialogOpen] = useState(false);
 
@@ -280,11 +292,72 @@ export function AdminLedgerClient({
 
   async function handleFlagDismissed(transactionId: string) {
     setDismissTarget(null);
+    setNextCursor(null);
     setSuccessMessage('Flag dismissed and logged in the audit trail.');
     if (selectedTransaction?.id === transactionId) {
       setSelectedTransaction(null);
     }
     await Promise.all([fetchAllLedgerFirstPage(activeFilters), fetchFlaggedQueue()]);
+    router.refresh();
+  }
+
+  async function handleTransactionEdited(transactionId: string) {
+    setEditTarget(null);
+    setNextCursor(null);
+    setSuccessMessage('Transaction updated and logged in the audit trail.');
+    const [freshLedger] = await Promise.all([
+      fetchAllLedgerFirstPage(activeFilters),
+      fetchFlaggedQueue(),
+    ]);
+    if (selectedTransaction?.id === transactionId) {
+      const updated = freshLedger?.find((row) => row.id === transactionId) ?? null;
+      setSelectedTransaction(updated);
+    }
+    router.refresh();
+  }
+
+  async function handleTransactionSoftDeleted(transactionId: string) {
+    setSoftDeleteTarget(null);
+    setNextCursor(null);
+    setSuccessMessage('Transaction soft-deleted and logged in the audit trail.');
+    const [freshLedger] = await Promise.all([
+      fetchAllLedgerFirstPage(activeFilters),
+      fetchFlaggedQueue(),
+    ]);
+    if (selectedTransaction?.id === transactionId) {
+      const updated = freshLedger?.find((row) => row.id === transactionId) ?? null;
+      setSelectedTransaction(updated);
+    }
+    router.refresh();
+  }
+
+  async function handleTransactionRestored(transactionId: string) {
+    setRestoreTarget(null);
+    setNextCursor(null);
+    setSuccessMessage('Transaction restored to the active ledger and logged in the audit trail.');
+    const [freshLedger] = await Promise.all([
+      fetchAllLedgerFirstPage(activeFilters),
+      fetchFlaggedQueue(),
+    ]);
+    if (selectedTransaction?.id === transactionId) {
+      const updated = freshLedger?.find((row) => row.id === transactionId) ?? null;
+      setSelectedTransaction(updated);
+    }
+    router.refresh();
+  }
+
+  async function handleTransactionFlagged(transactionId: string) {
+    setFlagTarget(null);
+    setNextCursor(null);
+    setSuccessMessage('Transaction flagged for review and added to the Flagged Queue.');
+    const [freshLedger] = await Promise.all([
+      fetchAllLedgerFirstPage(activeFilters),
+      fetchFlaggedQueue(),
+    ]);
+    if (selectedTransaction?.id === transactionId) {
+      const updated = freshLedger?.find((row) => row.id === transactionId) ?? null;
+      setSelectedTransaction(updated);
+    }
     router.refresh();
   }
 
@@ -363,6 +436,63 @@ export function AdminLedgerClient({
         onReloadRequired={refreshAllData}
       />
     ));
+
+  const effectiveAdminActionsSlot =
+    renderAdminActionsSlot ??
+    ((tx: LedgerItemDto) => {
+      if (tx.deleted_at !== null && tx.deleted_at !== undefined) {
+        return (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setRestoreTarget(tx)}
+            data-testid="drawer-restore-button"
+          >
+            Restore Transaction
+          </button>
+        );
+      }
+
+      const isRefundLocked = isMaintenanceRefundTransaction(tx);
+
+      return (
+        <>
+          {isRefundLocked ? (
+            <p className="field-hint" data-testid="drawer-refund-edit-lock-note">
+              {MAINTENANCE_REFUND_EDIT_LOCK_MESSAGE}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setEditTarget(tx)}
+            disabled={isRefundLocked}
+            title={isRefundLocked ? MAINTENANCE_REFUND_EDIT_LOCK_MESSAGE : undefined}
+            data-testid="drawer-edit-button"
+          >
+            Edit
+          </button>
+          {!tx.is_flagged ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setFlagTarget(tx)}
+              data-testid="drawer-flag-button"
+            >
+              Flag
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-danger-outline btn-sm"
+            onClick={() => setSoftDeleteTarget(tx)}
+            data-testid="drawer-soft-delete-button"
+          >
+            Soft-Delete
+          </button>
+        </>
+      );
+    });
 
   const activeFilterCount = countActiveAdminLedgerFilters(activeFilters);
 
@@ -851,16 +981,60 @@ export function AdminLedgerClient({
                               >
                                 Details
                               </button>
-                              {rowState === 'flagged' ? (
+                              {rowState === 'deleted' ? (
                                 <button
                                   type="button"
                                   className="btn btn-primary btn-sm"
-                                  onClick={() => setDismissTarget(item)}
-                                  data-testid={`admin-dismiss-flag-${item.id}`}
+                                  onClick={() => setRestoreTarget(item)}
+                                  data-testid={`admin-restore-${item.id}`}
                                 >
-                                  Dismiss Flag
+                                  Restore
                                 </button>
-                              ) : null}
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => setEditTarget(item)}
+                                    disabled={isMaintenanceRefundTransaction(item)}
+                                    title={
+                                      isMaintenanceRefundTransaction(item)
+                                        ? MAINTENANCE_REFUND_EDIT_LOCK_MESSAGE
+                                        : undefined
+                                    }
+                                    data-testid={`admin-edit-${item.id}`}
+                                  >
+                                    Edit
+                                  </button>
+                                  {rowState === 'flagged' ? (
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary btn-sm"
+                                      onClick={() => setDismissTarget(item)}
+                                      data-testid={`admin-dismiss-flag-${item.id}`}
+                                    >
+                                      Dismiss Flag
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      onClick={() => setFlagTarget(item)}
+                                      data-testid={`admin-flag-${item.id}`}
+                                    >
+                                      Flag
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger-outline btn-sm"
+                                    onClick={() => setSoftDeleteTarget(item)}
+                                    data-testid={`admin-soft-delete-${item.id}`}
+                                  >
+                                    Delete
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1020,7 +1194,7 @@ export function AdminLedgerClient({
         onClose={() => setSelectedTransaction(null)}
         onRequestDismissFlag={(tx) => setDismissTarget(tx)}
         renderAttachReceiptSlot={effectiveAttachReceiptSlot}
-        renderAdminActionsSlot={renderAdminActionsSlot}
+        renderAdminActionsSlot={effectiveAdminActionsSlot}
       />
 
       {/* 1-Click Dismiss Flag Modal (<dialog>) */}
@@ -1029,6 +1203,42 @@ export function AdminLedgerClient({
         displayNameLookup={displayNameLookup}
         onClose={() => setDismissTarget(null)}
         onDismissed={handleFlagDismissed}
+        onReloadRequired={refreshAllData}
+      />
+
+      {/* Admin Audited Edit Transaction Modal (<dialog>) */}
+      <EditTransactionDialog
+        transaction={editTarget}
+        settings={settings}
+        categories={categories}
+        flats={flats}
+        onClose={() => setEditTarget(null)}
+        onUpdated={handleTransactionEdited}
+        onReloadRequired={refreshAllData}
+      />
+
+      {/* Admin Audited Soft-Delete Transaction Modal (<dialog>) */}
+      <SoftDeleteTransactionDialog
+        transaction={softDeleteTarget}
+        onClose={() => setSoftDeleteTarget(null)}
+        onDeleted={handleTransactionSoftDeleted}
+        onReloadRequired={refreshAllData}
+      />
+
+      {/* Admin Audited Restore Transaction Modal (<dialog>) */}
+      <RestoreTransactionDialog
+        transaction={restoreTarget}
+        displayNameLookup={displayNameLookup}
+        onClose={() => setRestoreTarget(null)}
+        onRestored={handleTransactionRestored}
+        onReloadRequired={refreshAllData}
+      />
+
+      {/* Admin Flag Transaction Modal (<dialog>) */}
+      <FlagTransactionDialog
+        transaction={flagTarget}
+        onClose={() => setFlagTarget(null)}
+        onFlagged={handleTransactionFlagged}
         onReloadRequired={refreshAllData}
       />
 
