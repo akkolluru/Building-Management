@@ -186,9 +186,7 @@ export function AiInspectorClient({
       router.replace(buildAiInspectorHref(nextFilters), { scroll: false });
     } catch (err) {
       setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load AI parser logs. Please try again.',
+        err instanceof Error ? err.message : 'Unable to load AI parser logs. Please try again.',
       );
     } finally {
       setIsLoading(false);
@@ -735,10 +733,7 @@ export function AiInspectorClient({
                     <span className="field-hint">None</span>
                   ) : (
                     selectedSkippedIndices.map((idx) => (
-                      <span
-                        key={idx}
-                        className="audit-action-badge audit-action-badge--warning"
-                      >
+                      <span key={idx} className="audit-action-badge audit-action-badge--warning">
                         Entry #{idx}
                       </span>
                     ))

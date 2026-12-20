@@ -18,15 +18,12 @@ import {
 import { orchestrateParseEntry } from '@/lib/ai/parse-entry-orchestrator';
 import type * as ApiAuthModule from '@/lib/api-auth';
 
-const {
-  mockRequireApiRole,
-  mockParseWithGeminiFlash,
-  mockCreateAiParseLogViaServiceRole,
-} = vi.hoisted(() => ({
-  mockRequireApiRole: vi.fn(),
-  mockParseWithGeminiFlash: vi.fn(),
-  mockCreateAiParseLogViaServiceRole: vi.fn(),
-}));
+const { mockRequireApiRole, mockParseWithGeminiFlash, mockCreateAiParseLogViaServiceRole } =
+  vi.hoisted(() => ({
+    mockRequireApiRole: vi.fn(),
+    mockParseWithGeminiFlash: vi.fn(),
+    mockCreateAiParseLogViaServiceRole: vi.fn(),
+  }));
 
 vi.mock('@/lib/api-auth', async () => {
   const actual = await vi.importActual<typeof ApiAuthModule>('@/lib/api-auth');
@@ -942,10 +939,9 @@ describe('POST /api/parse-entry route and orchestrator', () => {
     const mock = createMockSupabase();
     mockAuthenticatedTreasurer(mock.supabase);
     mockParseWithGeminiFlash.mockResolvedValueOnce(SAMPLE_GEMINI_RESULT);
-    const conflictErr = Object.assign(
-      new Error('duplicate key value violates unique constraint'),
-      { code: '23505' },
-    );
+    const conflictErr = Object.assign(new Error('duplicate key value violates unique constraint'), {
+      code: '23505',
+    });
     mockCreateAiParseLogViaServiceRole.mockRejectedValueOnce(conflictErr);
 
     const res = await POST(

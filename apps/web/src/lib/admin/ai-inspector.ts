@@ -32,11 +32,7 @@ export type AiInspectorInputModeFilter = (typeof AI_INPUT_MODE_OPTIONS)[number];
 export const AiInspectorFilterSchema = z.object({
   status: z.enum(AI_PARSE_STATUS_OPTIONS).default('all'),
   input_mode: z.enum(AI_INPUT_MODE_OPTIONS).default('all'),
-  search: z
-    .string()
-    .trim()
-    .max(200)
-    .default(''),
+  search: z.string().trim().max(200).default(''),
   page: z.coerce.number().int().min(1).default(1),
 });
 

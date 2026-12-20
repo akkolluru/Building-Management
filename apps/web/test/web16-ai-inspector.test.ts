@@ -16,15 +16,15 @@ vi.mock('react', async () => {
   const actual = await vi.importActual<typeof React>('react');
   return {
     ...actual,
-    useState: <T,>(initial: T | (() => T)) =>
+    useState: <T>(initial: T | (() => T)) =>
       activeHarnessState.current
         ? activeHarnessState.current.useState(initial)
         : actual.useState(initial),
-    useRef: <T,>(initial: T) =>
+    useRef: <T>(initial: T) =>
       activeHarnessState.current
         ? activeHarnessState.current.useRef(initial)
         : actual.useRef(initial),
-    useMemo: <T,>(factory: () => T, deps: readonly unknown[]) =>
+    useMemo: <T>(factory: () => T, deps: readonly unknown[]) =>
       activeHarnessState.current
         ? activeHarnessState.current.useMemo(factory, deps)
         : actual.useMemo(factory, deps),
@@ -252,7 +252,9 @@ describe('WEB-16 AI Inspector — getVoiceAudioState', () => {
 describe('WEB-16 AI Inspector — createVoiceNoteSignedUrl', () => {
   it('calls storage.from("voice-notes").createSignedUrl with exact 300s TTL', async () => {
     const createSignedUrl = vi.fn().mockResolvedValue({
-      data: { signedUrl: 'https://example.supabase.co/storage/v1/object/sign/voice-notes/a.m4a?token=abc' },
+      data: {
+        signedUrl: 'https://example.supabase.co/storage/v1/object/sign/voice-notes/a.m4a?token=abc',
+      },
       error: null,
     });
     const from = vi.fn().mockReturnValue({ createSignedUrl });
@@ -463,7 +465,11 @@ describe('WEB-16 AI Inspector — fetchAiParseLogsPage', () => {
       },
       then<TResult1 = unknown, TResult2 = never>(
         onfulfilled?:
-          | ((value: { data: AiParseLogRow[]; error: null; count: number }) => TResult1 | PromiseLike<TResult1>)
+          | ((value: {
+              data: AiParseLogRow[];
+              error: null;
+              count: number;
+            }) => TResult1 | PromiseLike<TResult1>)
           | null,
         onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
       ) {
@@ -494,7 +500,9 @@ describe('WEB-16 AI Inspector — fetchAiParseLogsPage', () => {
       { method: 'eq', args: ['input_mode', 'voice'] },
       {
         method: 'or',
-        args: ['transcript.ilike.%watchman%,raw_text_input.ilike.%watchman%,error_message.ilike.%watchman%'],
+        args: [
+          'transcript.ilike.%watchman%,raw_text_input.ilike.%watchman%,error_message.ilike.%watchman%',
+        ],
       },
       { method: 'order', args: ['created_at', { ascending: false }] },
       { method: 'order', args: ['id', { ascending: false }] },
@@ -547,7 +555,10 @@ describe('WEB-16 AI Inspector — AdminAiInspectorPage (page.tsx)', () => {
       range: vi.fn().mockResolvedValue({ data: [sampleRow], error: null, count: 1 }),
     };
 
-    mockRequireWebSession.mockResolvedValue({ user: { id: 'admin-1' }, profile: { role: 'admin' } });
+    mockRequireWebSession.mockResolvedValue({
+      user: { id: 'admin-1' },
+      profile: { role: 'admin' },
+    });
     mockCreateServerCookieClient.mockResolvedValue({
       from: vi.fn(() => ({ select: vi.fn(() => builder) })),
       rpc: vi.fn().mockResolvedValue({
@@ -578,15 +589,18 @@ describe('WEB-16 AI Inspector — AdminAiInspectorPage (page.tsx)', () => {
       range: vi.fn().mockResolvedValue({ data: [], error: null, count: 0 }),
     };
 
-    mockRequireWebSession.mockResolvedValue({ user: { id: 'admin-1' }, profile: { role: 'admin' } });
+    mockRequireWebSession.mockResolvedValue({
+      user: { id: 'admin-1' },
+      profile: { role: 'admin' },
+    });
     mockCreateServerCookieClient.mockResolvedValue({
       from: vi.fn(() => ({ select: vi.fn(() => builder) })),
       rpc: vi.fn().mockResolvedValue({ data: null, error: { message: 'RPC unavailable' } }),
     });
 
-    await expect(
-      AdminAiInspectorPage({ searchParams: Promise.resolve({}) }),
-    ).rejects.toThrow('Failed loading active user display names: RPC unavailable');
+    await expect(AdminAiInspectorPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
+      'Failed loading active user display names: RPC unavailable',
+    );
   });
 });
 
@@ -599,15 +613,12 @@ describe('WEB-16 AI Inspector — AdminShell navigation', () => {
     mockUsePathname.mockReturnValue('/admin/ai-inspector');
 
     const html = renderToStaticMarkup(
-      React.createElement(
-        AdminShell,
-        {
-          profile: { full_name: 'Admin User', email: 'admin@example.com', role: 'admin' },
-          pendingCount: 2,
-          flaggedCount: 1,
-          children: React.createElement('div', null, 'Inspector Content'),
-        },
-      ),
+      React.createElement(AdminShell, {
+        profile: { full_name: 'Admin User', email: 'admin@example.com', role: 'admin' },
+        pendingCount: 2,
+        flaggedCount: 1,
+        children: React.createElement('div', null, 'Inspector Content'),
+      }),
     );
 
     expect(html).toContain('href="/admin/ai-inspector"');
@@ -621,18 +632,17 @@ describe('WEB-16 AI Inspector — AdminShell navigation', () => {
     mockUsePathname.mockReturnValue('/admin');
 
     const html = renderToStaticMarkup(
-      React.createElement(
-        AdminShell,
-        {
-          profile: { full_name: 'Admin User', email: 'admin@example.com', role: 'admin' },
-          pendingCount: 0,
-          flaggedCount: 0,
-          children: React.createElement('div', null, 'Overview'),
-        },
-      ),
+      React.createElement(AdminShell, {
+        profile: { full_name: 'Admin User', email: 'admin@example.com', role: 'admin' },
+        pendingCount: 0,
+        flaggedCount: 0,
+        children: React.createElement('div', null, 'Overview'),
+      }),
     );
 
-    expect(html).toMatch(/href="\/admin\/ai-inspector"[^>]*data-testid="admin-nav-ai-inspector"(?![^>]*aria-current="page")/);
+    expect(html).toMatch(
+      /href="\/admin\/ai-inspector"[^>]*data-testid="admin-nav-ai-inspector"(?![^>]*aria-current="page")/,
+    );
   });
 });
 
@@ -1097,8 +1107,10 @@ describe('WEB-16 AI Inspector — AiInspectorClient interactive flows', () => {
 
   it('opens drawer on Inspect click, lazily signs voice URL on Load & Play Audio click, renders <audio controls><source type="audio/mp4" /></audio>, and supports refresh & error states', async () => {
     const voiceLog = makeSampleLog();
-    const signedUrl1 = 'https://example.supabase.co/storage/v1/object/sign/voice-notes/uid-1/note.m4a?token=first';
-    const signedUrl2 = 'https://example.supabase.co/storage/v1/object/sign/voice-notes/uid-1/note.m4a?token=second';
+    const signedUrl1 =
+      'https://example.supabase.co/storage/v1/object/sign/voice-notes/uid-1/note.m4a?token=first';
+    const signedUrl2 =
+      'https://example.supabase.co/storage/v1/object/sign/voice-notes/uid-1/note.m4a?token=second';
 
     const createSignedUrl = vi
       .fn()
@@ -1320,7 +1332,9 @@ describe('WEB-16 AI Inspector — AiInspectorClient interactive flows', () => {
       '/admin/ai-inspector?status=failed&input_mode=text&search=timeout',
       { scroll: false },
     );
-    expect(extractText(view.getByTestId('ai-inspector-active-filter-count'))).toBe('3 active filters');
+    expect(extractText(view.getByTestId('ai-inspector-active-filter-count'))).toBe(
+      '3 active filters',
+    );
     expect(view.queryByTestId(`ai-inspector-row-${failedTextRow.id}`)).not.toBeNull();
     expect(queryMock.recordedCalls).toContainEqual({ method: 'eq', args: ['status', 'failed'] });
     expect(queryMock.recordedCalls).toContainEqual({ method: 'eq', args: ['input_mode', 'text'] });

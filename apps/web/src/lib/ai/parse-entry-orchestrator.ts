@@ -144,7 +144,10 @@ function extractErrorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-function computeIstDayBoundsUtc(todayIst: string, tomorrowIst: string): {
+function computeIstDayBoundsUtc(
+  todayIst: string,
+  tomorrowIst: string,
+): {
   startOfTodayIstUtc: string;
   startOfTomorrowIstUtc: string;
 } {
@@ -439,10 +442,12 @@ export async function orchestrateParseEntry(
   }
 
   const flatNumbers: string[] = (flatsResult.data ?? []).map((row) => row.flat_number);
-  const activeCategories: GeminiCategoryCatalogItem[] = (categoriesResult.data ?? []).map((row) => ({
-    slug: row.slug,
-    kind: row.kind,
-  }));
+  const activeCategories: GeminiCategoryCatalogItem[] = (categoriesResult.data ?? []).map(
+    (row) => ({
+      slug: row.slug,
+      kind: row.kind,
+    }),
+  );
 
   // 6. Invoke Gemini Flash with strictly zero-PII context
   let geminiContext: GeminiParseContext;
