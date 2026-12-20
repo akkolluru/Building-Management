@@ -24,6 +24,7 @@ import {
   formatAllocationsForCsv,
   formatPaiseToCsvDecimal,
   neutralizeCsvFormula,
+  UTF8_BOM,
 } from '@/lib/exports/csv';
 
 const ADMIN_ID = '11111111-1111-1111-1111-111111111111';
@@ -32,6 +33,48 @@ const REVOKED_CREATOR_ID = '33333333-3333-3333-3333-333333333333';
 const FLAT_101_ID = 'aaaa1111-1111-1111-1111-111111111101';
 const CAT_MAINT_ID = 'bbbb1111-1111-1111-1111-111111111101';
 const CAT_REPAIR_ID = 'bbbb1111-1111-1111-1111-111111111102';
+
+interface RawMockTransactionRow {
+  id: string;
+  client_request_id: string;
+  type: 'credit' | 'debit' | 'transfer';
+  transfer_direction: 'cash_to_bank' | 'bank_to_cash' | null;
+  payment_mode: 'cash' | 'upi_bank' | null;
+  amount_paise: number;
+  category_id: string | null;
+  description: string;
+  transaction_date: string;
+  receipt_storage_path: string | null;
+  ai_parse_log_id: string | null;
+  ai_parse_entry_index: number | null;
+  is_flagged: boolean;
+  flag_note: string | null;
+  flagged_by: string | null;
+  flagged_at: string | null;
+  deleted_at: string | null;
+  deleted_by: string | null;
+  delete_reason: string | null;
+  version: number;
+  created_by: string;
+  created_at: string;
+  updated_by: string;
+  updated_at: string;
+  category: { slug: string; name: string; kind: 'credit' | 'debit' } | null;
+  maintenance_allocations: Array<{
+    id: string;
+    flat_id: string;
+    billing_month: string;
+    amount_paise: number;
+    flat: { flat_number: string } | null;
+  }>;
+}
+
+interface RecordedTransactionQuery {
+  selectClause: string;
+  filters: Array<{ op: string; args: unknown[] }>;
+  orders: Array<{ column: string; ascending: boolean }>;
+  range: { from: number; to: number } | null;
+}
 
 function makeUuid(index: number): string {
   return `99999999-9999-4999-8999-${index.toString(16).padStart(12, '0')}`;
@@ -73,6 +116,50 @@ function makeLedgerItem(overrides?: Partial<LedgerItemDto>): LedgerItemDto {
         flat_number: '101',
         billing_month: '2026-10',
         amount_paise: 150_000,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function makeRawTransactionRow(overrides?: Partial<RawMockTransactionRow>): RawMockTransactionRow {
+  return {
+    id: makeUuid(1),
+    client_request_id: makeUuid(101),
+    type: 'credit',
+    transfer_direction: null,
+    payment_mode: 'upi_bank',
+    amount_paise: 150_000,
+    category_id: CAT_MAINT_ID,
+    description: 'Oct maintenance Flat 101',
+    transaction_date: '2026-10-15',
+    receipt_storage_path: null,
+    ai_parse_log_id: null,
+    ai_parse_entry_index: null,
+    is_flagged: false,
+    flag_note: null,
+    flagged_by: null,
+    flagged_at: null,
+    deleted_at: null,
+    deleted_by: null,
+    delete_reason: null,
+    version: 1,
+    created_by: TREASURER_ID,
+    created_at: '2026-10-15T10:30:00.000Z',
+    updated_by: TREASURER_ID,
+    updated_at: '2026-10-15T10:30:00.000Z',
+    category: {
+      slug: 'monthly_maintenance',
+      name: 'Monthly Maintenance',
+      kind: 'credit',
+    },
+    maintenance_allocations: [
+      {
+        id: makeUuid(201),
+        flat_id: FLAT_101_ID,
+        billing_month: '2026-10',
+        amount_paise: 150_000,
+        flat: { flat_number: '101' },
       },
     ],
     ...overrides,
@@ -131,35 +218,83 @@ function parseCsvRows(csv: string): string[][] {
   return rows;
 }
 
+/** Asserts raw UTF-8 BOM (0xEF 0xBB 0xBF / \uFEFF) and returns the CSV body without BOM. */
+async function readCsvResponseCheckingBom(res: Response): Promise<string> {
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+  const decoded = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+  expect(decoded.startsWith(UTF8_BOM)).toBe(true);
+  return decoded.slice(UTF8_BOM.length);
+}
+
 function createMockSupabase(options?: {
-  pages?: Array<{
-    items: LedgerItemDto[];
-    next_cursor: { transaction_date: string; created_at: string; id: string } | null;
-    has_more: boolean;
-  }>;
-  ledgerError?: { code?: string; message: string } | null;
+  rows?: RawMockTransactionRow[];
+  pagesByCallIndex?: RawMockTransactionRow[][];
+  queryError?: { code?: string; message: string } | null;
   displayNames?: Array<{ id: string; full_name: string; role: 'member' | 'treasurer' | 'admin' }>;
   displayNamesError?: { code?: string; message: string } | null;
 }) {
-  const pages = options?.pages ?? [
-    {
-      items: [makeLedgerItem()],
-      next_cursor: null,
-      has_more: false,
-    },
-  ];
+  const allRows = options?.rows ?? [makeRawTransactionRow()];
+  const recordedQueries: RecordedTransactionQuery[] = [];
   let pageCallIndex = 0;
 
-  const rpcSpy = vi.fn(async (fnName: string, _args?: Record<string, unknown>) => {
-    if (fnName === 'get_ledger_page') {
-      if (options?.ledgerError) {
-        return { data: null, error: options.ledgerError };
-      }
-      const page = pages[pageCallIndex] ?? { items: [], next_cursor: null, has_more: false };
-      pageCallIndex += 1;
-      return { data: page, error: null };
-    }
+  const fromSpy = vi.fn((tableName: string) => {
+    expect(tableName).toBe('transactions');
+    return {
+      select: (selectClause: string) => {
+        const record: RecordedTransactionQuery = {
+          selectClause,
+          filters: [],
+          orders: [],
+          range: null,
+        };
+        recordedQueries.push(record);
 
+        const builder = {
+          is: (col: string, val: unknown) => {
+            record.filters.push({ op: 'is', args: [col, val] });
+            return builder;
+          },
+          gte: (col: string, val: unknown) => {
+            record.filters.push({ op: 'gte', args: [col, val] });
+            return builder;
+          },
+          lte: (col: string, val: unknown) => {
+            record.filters.push({ op: 'lte', args: [col, val] });
+            return builder;
+          },
+          eq: (col: string, val: unknown) => {
+            record.filters.push({ op: 'eq', args: [col, val] });
+            return builder;
+          },
+          ilike: (col: string, val: unknown) => {
+            record.filters.push({ op: 'ilike', args: [col, val] });
+            return builder;
+          },
+          order: (column: string, opts?: { ascending?: boolean }) => {
+            record.orders.push({ column, ascending: opts?.ascending ?? true });
+            return builder;
+          },
+          range: async (from: number, to: number) => {
+            record.range = { from, to };
+            if (options?.queryError) {
+              return { data: null, error: options.queryError };
+            }
+            if (options?.pagesByCallIndex) {
+              const page = options.pagesByCallIndex[pageCallIndex] ?? [];
+              pageCallIndex += 1;
+              return { data: page, error: null };
+            }
+            return { data: allRows.slice(from, to + 1), error: null };
+          },
+        };
+
+        return builder;
+      },
+    };
+  });
+
+  const rpcSpy = vi.fn(async (fnName: string) => {
     if (fnName === 'get_active_user_display_names') {
       if (options?.displayNamesError) {
         return { data: null, error: options.displayNamesError };
@@ -177,8 +312,10 @@ function createMockSupabase(options?: {
   });
 
   return {
-    supabase: { rpc: rpcSpy } as unknown as SupabaseClient,
+    supabase: { from: fromSpy, rpc: rpcSpy } as unknown as SupabaseClient,
+    fromSpy,
     rpcSpy,
+    recordedQueries,
   };
 }
 
@@ -258,13 +395,14 @@ describe('CSV utility & formula-injection neutralization', () => {
     ).toBe('101 (2026-10: 1500.00); 101 (2026-11: 1500.50)');
   });
 
-  it('enforces matching column counts in buildCsv', () => {
+  it('enforces matching column counts and prepends UTF-8 BOM in buildCsv', () => {
+    expect(UTF8_BOM).toBe('\uFEFF');
     expect(() => buildCsv([], [])).toThrow('CSV headers must contain at least one column.');
     expect(() => buildCsv(['A', 'B'], [['only-one']])).toThrow('expected 2');
-    expect(buildCsv(['A', 'B'], [['1', '2']])).toBe('A,B\r\n1,2\r\n');
+    expect(buildCsv(['A', 'B'], [['1', '2']])).toBe(`${UTF8_BOM}A,B\r\n1,2\r\n`);
   });
 
-  it('builds formula-safe, privacy-safe ledger CSV with optional deleted columns', () => {
+  it('builds formula-safe, privacy-safe ledger CSV with UTF-8 BOM and optional deleted columns', () => {
     const creditItem = makeLedgerItem({
       description: '=HYPERLINK("https://evil.example","Click"), cash',
       flag_note: '+bad_flag_note',
@@ -291,7 +429,9 @@ describe('CSV utility & formula-injection neutralization', () => {
     const csvDefault = buildLedgerCsv([creditItem, transferItem], {
       [TREASURER_ID]: 'Treasurer User',
     });
-    const rowsDefault = parseCsvRows(csvDefault);
+    expect(csvDefault.startsWith(UTF8_BOM)).toBe(true);
+    expect(csvDefault.slice(1).startsWith(UTF8_BOM)).toBe(false);
+    const rowsDefault = parseCsvRows(csvDefault.slice(UTF8_BOM.length));
     expect(rowsDefault).toHaveLength(3);
     expect(rowsDefault[0]).not.toContain('Deleted At (IST)');
     expect(rowsDefault[0]).not.toContain('Delete Reason');
@@ -309,7 +449,8 @@ describe('CSV utility & formula-injection neutralization', () => {
       { [TREASURER_ID]: 'Treasurer User' },
       { includeDeletedColumns: true },
     );
-    const rowsWithDeleted = parseCsvRows(csvWithDeleted);
+    expect(csvWithDeleted.startsWith(UTF8_BOM)).toBe(true);
+    const rowsWithDeleted = parseCsvRows(csvWithDeleted.slice(UTF8_BOM.length));
     expect(rowsWithDeleted[0]).toContain('Deleted At (IST)');
     expect(rowsWithDeleted[0]).toContain('Delete Reason');
     expect(rowsWithDeleted[2]?.[15]).toBe("'@SUM(1+1)");
@@ -343,7 +484,7 @@ describe('GET /api/exports/ledger-csv', () => {
   });
 
   it('returns 400 for invalid filter query parameters', async () => {
-    const { supabase, rpcSpy } = createMockSupabase();
+    const { supabase, fromSpy, rpcSpy } = createMockSupabase();
     mockAdminAuth(supabase);
 
     const invalidUrls = [
@@ -365,49 +506,47 @@ describe('GET /api/exports/ledger-csv', () => {
       expect(res.headers.get('cache-control')).toBe('no-store, private');
     }
 
+    expect(fromSpy).not.toHaveBeenCalled();
     expect(rpcSpy).not.toHaveBeenCalled();
   });
 
-  it('forwards validated filters, paginates via keyset cursor, and returns safe CSV headers', async () => {
-    const item1 = makeLedgerItem({
+  it('queries caller-RLS transactions ASC in 1,000-row chunks, forwards all filters, and prepends UTF-8 BOM', async () => {
+    const earlierItem = makeRawTransactionRow({
       id: makeUuid(1),
-      description: '=cmd|"/C calc"!A0',
-      transaction_date: '2026-10-20',
-    });
-    const item2 = makeLedgerItem({
-      id: makeUuid(2),
       type: 'debit',
       category_id: CAT_REPAIR_ID,
-      category_slug: 'repairs',
-      category_name: 'Repairs & Maintenance',
-      category_kind: 'debit',
+      category: { slug: 'repairs', name: 'Repairs & Maintenance', kind: 'debit' },
       payment_mode: 'cash',
       amount_paise: 42_550,
       description: 'Lift service, "urgent"',
       transaction_date: '2026-10-12',
-      allocations: [],
+      created_at: '2026-10-12T08:00:00.000Z',
+      maintenance_allocations: [],
       deleted_at: '2026-10-21T08:00:00.000Z',
+      deleted_by: ADMIN_ID,
       delete_reason: '-duplicate',
     });
+    const laterItem = makeRawTransactionRow({
+      id: makeUuid(2),
+      type: 'debit',
+      category_id: CAT_REPAIR_ID,
+      category: { slug: 'repairs', name: 'Repairs & Maintenance', kind: 'debit' },
+      payment_mode: 'cash',
+      description: '=cmd|"/C calc"!A0',
+      transaction_date: '2026-10-20',
+      created_at: '2026-10-20T09:00:00.000Z',
+      maintenance_allocations: [],
+    });
 
-    const cursor1 = {
-      transaction_date: item1.transaction_date,
-      created_at: item1.created_at,
-      id: item1.id,
-    };
-
-    const { supabase, rpcSpy } = createMockSupabase({
-      pages: [
-        { items: [item1], next_cursor: cursor1, has_more: true },
-        { items: [item2], next_cursor: null, has_more: false },
-      ],
+    const { supabase, rpcSpy, recordedQueries } = createMockSupabase({
+      rows: [earlierItem, laterItem],
     });
     mockAdminAuth(supabase);
 
     const url =
       `http://127.0.0.1:3000/api/exports/ledger-csv` +
       `?month=2026-10&type=debit&payment_mode=cash&category_id=${CAT_REPAIR_ID}` +
-      `&flat_id=${FLAT_101_ID}&search=%20lift%20&is_flagged=false&include_deleted=true`;
+      `&flat_id=${FLAT_101_ID}&search=%20lift%25_100%20&is_flagged=false&include_deleted=true`;
 
     const res = await GET(new Request(url));
     expect(res.status).toBe(200);
@@ -420,43 +559,115 @@ describe('GET /api/exports/ledger-csv', () => {
     expect(res.headers.get('vary')).toBe('Authorization, Cookie');
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
 
-    const expectedFilter = {
-      month: '2026-10',
-      type: 'debit',
-      payment_mode: 'cash',
-      category_id: CAT_REPAIR_ID,
-      flat_id: FLAT_101_ID,
-      search: 'lift',
-      is_flagged: false,
-      include_deleted: true,
-    };
-
-    expect(rpcSpy).toHaveBeenCalledWith('get_ledger_page', {
-      p_filters: expectedFilter,
-      p_cursor: null,
-      p_limit: 100,
-    });
-    expect(rpcSpy).toHaveBeenCalledWith('get_ledger_page', {
-      p_filters: expectedFilter,
-      p_cursor: cursor1,
-      p_limit: 100,
-    });
+    expect(recordedQueries).toHaveLength(1);
+    const q = recordedQueries[0]!;
+    expect(q.selectClause).toContain('flat_filter:maintenance_allocations!inner(flat_id)');
+    expect(q.filters).not.toContainEqual({ op: 'is', args: ['deleted_at', null] });
+    expect(q.filters).toContainEqual({ op: 'gte', args: ['transaction_date', '2026-10-01'] });
+    expect(q.filters).toContainEqual({ op: 'lte', args: ['transaction_date', '2026-10-31'] });
+    expect(q.filters).toContainEqual({ op: 'eq', args: ['type', 'debit'] });
+    expect(q.filters).toContainEqual({ op: 'eq', args: ['payment_mode', 'cash'] });
+    expect(q.filters).toContainEqual({ op: 'eq', args: ['category_id', CAT_REPAIR_ID] });
+    expect(q.filters).toContainEqual({ op: 'eq', args: ['flat_filter.flat_id', FLAT_101_ID] });
+    expect(q.filters).toContainEqual({ op: 'ilike', args: ['description', '%lift\\%\\_100%'] });
+    expect(q.filters).toContainEqual({ op: 'eq', args: ['is_flagged', false] });
+    expect(q.orders).toEqual([
+      { column: 'transaction_date', ascending: true },
+      { column: 'created_at', ascending: true },
+      { column: 'id', ascending: true },
+    ]);
+    expect(q.range).toEqual({ from: 0, to: 999 });
     expect(rpcSpy).toHaveBeenCalledWith('get_active_user_display_names');
 
-    const csvText = await res.text();
-    const rows = parseCsvRows(csvText);
+    const csvWithoutBom = await readCsvResponseCheckingBom(res);
+    const rows = parseCsvRows(csvWithoutBom);
     expect(rows).toHaveLength(3);
     expect(rows[0]).toContain('Deleted At (IST)');
-    expect(rows[1]?.[7]).toBe('\'=cmd|"/C calc"!A0');
-    expect(rows[2]?.[6]).toBe('425.50');
-    expect(rows[2]?.[7]).toBe('Lift service, "urgent"');
-    expect(rows[2]?.[15]).toBe("'-duplicate");
+    // Verify chronological ASC ordering: 2026-10-12 comes before 2026-10-20
+    expect(rows[1]?.[1]).toBe('2026-10-12');
+    expect(rows[1]?.[6]).toBe('425.50');
+    expect(rows[1]?.[7]).toBe('Lift service, "urgent"');
+    expect(rows[1]?.[15]).toBe("'-duplicate");
+    expect(rows[2]?.[1]).toBe('2026-10-20');
+    expect(rows[2]?.[7]).toBe('\'=cmd|"/C calc"!A0');
   });
 
-  it('uses date-range filename when date_from/date_to are supplied and returns header-only CSV when empty', async () => {
-    const { supabase } = createMockSupabase({
-      pages: [{ items: [], next_cursor: null, has_more: false }],
+  it('paginates >1,000 rows in 1,000-row ASC chunks across multiple pages with UTF-8 BOM', async () => {
+    const totalRows = 2001;
+    const allRows: RawMockTransactionRow[] = Array.from({ length: totalRows }, (_, index) => {
+      const month = Math.floor(index / 200) + 1;
+      const day = (index % 28) + 1;
+      const dateStr = `2026-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      return makeRawTransactionRow({
+        id: makeUuid(index + 1),
+        client_request_id: makeUuid(10_000 + index + 1),
+        description: `Row ${index + 1}`,
+        transaction_date: dateStr,
+        created_at: `2026-01-01T00:00:${String(index % 60).padStart(2, '0')}.000Z`,
+        amount_paise: (index + 1) * 100,
+        maintenance_allocations: [],
+      });
     });
+
+    const { supabase, recordedQueries } = createMockSupabase({ rows: allRows });
+    mockAdminAuth(supabase);
+
+    const res = await GET(new Request('http://127.0.0.1:3000/api/exports/ledger-csv'));
+    expect(res.status).toBe(200);
+
+    expect(recordedQueries.map((q) => q.range)).toEqual([
+      { from: 0, to: 999 },
+      { from: 1000, to: 1999 },
+      { from: 2000, to: 2999 },
+    ]);
+    for (const q of recordedQueries) {
+      expect(q.filters).toContainEqual({ op: 'is', args: ['deleted_at', null] });
+      expect(q.orders).toEqual([
+        { column: 'transaction_date', ascending: true },
+        { column: 'created_at', ascending: true },
+        { column: 'id', ascending: true },
+      ]);
+    }
+
+    const csvWithoutBom = await readCsvResponseCheckingBom(res);
+    const rows = parseCsvRows(csvWithoutBom);
+    expect(rows).toHaveLength(1 + totalRows);
+    expect(rows[1]?.[0]).toBe(makeUuid(1));
+    expect(rows[1]?.[7]).toBe('Row 1');
+    expect(rows[1001]?.[0]).toBe(makeUuid(1001));
+    expect(rows[1001]?.[7]).toBe('Row 1001');
+    expect(rows[2001]?.[0]).toBe(makeUuid(2001));
+    expect(rows[2001]?.[7]).toBe('Row 2001');
+  });
+
+  it('handles exact 1,000-row boundary cleanly without duplicate rows', async () => {
+    const exactRows: RawMockTransactionRow[] = Array.from({ length: 1000 }, (_, index) =>
+      makeRawTransactionRow({
+        id: makeUuid(index + 1),
+        client_request_id: makeUuid(20_000 + index + 1),
+        description: `Boundary ${index + 1}`,
+        transaction_date: '2026-10-01',
+        maintenance_allocations: [],
+      }),
+    );
+
+    const { supabase, recordedQueries } = createMockSupabase({ rows: exactRows });
+    mockAdminAuth(supabase);
+
+    const res = await GET(new Request('http://127.0.0.1:3000/api/exports/ledger-csv'));
+    expect(res.status).toBe(200);
+    expect(recordedQueries.map((q) => q.range)).toEqual([
+      { from: 0, to: 999 },
+      { from: 1000, to: 1999 },
+    ]);
+
+    const csvWithoutBom = await readCsvResponseCheckingBom(res);
+    const rows = parseCsvRows(csvWithoutBom);
+    expect(rows).toHaveLength(1001);
+  });
+
+  it('uses date-range filename when date_from/date_to are supplied and returns header-only BOM CSV when empty', async () => {
+    const { supabase, recordedQueries } = createMockSupabase({ rows: [] });
     mockAdminAuth(supabase);
 
     const res = await GET(
@@ -468,14 +679,25 @@ describe('GET /api/exports/ledger-csv', () => {
     expect(res.headers.get('content-disposition')).toBe(
       'attachment; filename="ledger-2026-10-01-to-2026-10-31.csv"',
     );
-    const rows = parseCsvRows(await res.text());
+    expect(recordedQueries[0]?.filters).toContainEqual({
+      op: 'gte',
+      args: ['transaction_date', '2026-10-01'],
+    });
+    expect(recordedQueries[0]?.filters).toContainEqual({
+      op: 'lte',
+      args: ['transaction_date', '2026-10-31'],
+    });
+    expect(recordedQueries[0]?.filters).toContainEqual({ op: 'is', args: ['deleted_at', null] });
+
+    const csvWithoutBom = await readCsvResponseCheckingBom(res);
+    const rows = parseCsvRows(csvWithoutBom);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.[0]).toBe('Transaction ID');
   });
 
-  it('maps RPC errors cleanly and fails closed on duplicate cursor loops', async () => {
+  it('maps query errors cleanly and fails closed on duplicate pagination chunks', async () => {
     const forbiddenDb = createMockSupabase({
-      ledgerError: { code: '42501', message: 'Forbidden' },
+      queryError: { code: '42501', message: 'Forbidden' },
     });
     mockAdminAuth(forbiddenDb.supabase);
     const res403 = await GET(new Request('http://127.0.0.1:3000/api/exports/ledger-csv'));
@@ -483,23 +705,21 @@ describe('GET /api/exports/ledger-csv', () => {
     expect(res403.headers.get('cache-control')).toBe('no-store, private');
 
     const badFilterDb = createMockSupabase({
-      ledgerError: { code: '22023', message: 'Invalid filter' },
+      queryError: { code: '22023', message: 'Invalid filter' },
     });
     mockAdminAuth(badFilterDb.supabase);
     const res400 = await GET(new Request('http://127.0.0.1:3000/api/exports/ledger-csv'));
     expect(res400.status).toBe(400);
 
-    const item1 = makeLedgerItem();
-    const stuckCursor = {
-      transaction_date: item1.transaction_date,
-      created_at: item1.created_at,
-      id: item1.id,
-    };
+    const duplicateChunk = Array.from({ length: 1000 }, (_, index) =>
+      makeRawTransactionRow({
+        id: makeUuid(index + 1),
+        client_request_id: makeUuid(30_000 + index + 1),
+        maintenance_allocations: [],
+      }),
+    );
     const loopDb = createMockSupabase({
-      pages: [
-        { items: [item1], next_cursor: stuckCursor, has_more: true },
-        { items: [item1], next_cursor: stuckCursor, has_more: true },
-      ],
+      pagesByCallIndex: [duplicateChunk, duplicateChunk],
     });
     mockAdminAuth(loopDb.supabase);
     const resLoop = await GET(new Request('http://127.0.0.1:3000/api/exports/ledger-csv'));

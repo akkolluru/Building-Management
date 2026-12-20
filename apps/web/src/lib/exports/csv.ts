@@ -11,6 +11,8 @@ import {
 
 export type CsvCellValue = string | number | boolean | null | undefined;
 
+export const UTF8_BOM = '\uFEFF';
+
 export interface BuildLedgerCsvOptions {
   includeDeletedColumns?: boolean;
 }
@@ -76,7 +78,7 @@ export function escapeCsvCell(value: CsvCellValue): string {
 }
 
 /**
- * Builds an RFC 4180 CSV document (CRLF line endings) from headers and row tuples.
+ * Builds an RFC 4180 CSV document (UTF-8 BOM + CRLF line endings) from headers and row tuples.
  */
 export function buildCsv(
   headers: readonly string[],
@@ -96,7 +98,7 @@ export function buildCsv(
     lines.push(row.map((cell) => escapeCsvCell(cell)).join(','));
   }
 
-  return `${lines.join('\r\n')}\r\n`;
+  return `${UTF8_BOM}${lines.join('\r\n')}\r\n`;
 }
 
 /**
