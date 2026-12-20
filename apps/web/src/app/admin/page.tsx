@@ -1,14 +1,33 @@
-import type {
-  AppReleaseConfigRow,
-  AppSettingsRow,
-  CategoryRow,
-  FlatRow,
-  UserRole,
+import {
+  type AppReleaseConfigRow,
+  type AppSettingsRow,
+  type CategoryRow,
+  compareYm,
+  type FlatMaintenanceGridDto,
+  type FlatRow,
+  getCurrentIstMonth,
+  type MonthlySummaryDto,
+  type UserRole,
 } from '@repo/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { AdminOverviewClient } from '@/app/admin/admin-overview-client';
 import { buildAdminOnboardingChecklist } from '@/lib/admin/onboarding';
+import {
+  buildSelectableOverviewMonths,
+  buildSixMonthWindow,
+  isPreInceptionMonth,
+  parseMonthlySummary,
+  resolveOverviewMonthParam,
+  type SixMonthSeriesPoint,
+} from '@/lib/admin/overview';
 import { requireWebSession } from '@/lib/auth/session';
+import { parseLiveBalances } from '@/lib/member/balances';
+import {
+  formatYearMonthLabel,
+  getMaintenanceMonthBounds,
+  parseFlatMaintenanceGrid,
+} from '@/lib/member/maintenance';
 import { createServerCookieClient } from '@/lib/supabase/clients';
 
 export const dynamic = 'force-dynamic';
@@ -29,28 +48,40 @@ type OnboardingReleaseRow = Pick<
   'latest_apk_version_name' | 'latest_apk_version_code' | 'latest_apk_sha256'
 >;
 
-export default async function AdminHomePage() {
+interface AdminHomePageProps {
+  searchParams?: Promise<{
+    month?: string | string[];
+  }>;
+}
+
+export default async function AdminHomePage({ searchParams }: AdminHomePageProps) {
   const { profile } = await requireWebSession(['admin']);
   const displayName = profile.full_name.trim() || profile.email;
 
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  const currentIstMonth = getCurrentIstMonth();
+  const selectedMonth = resolveOverviewMonthParam(resolvedSearchParams?.month, currentIstMonth);
+
   const supabase = await createServerCookieClient();
-  const [usersRes, settingsRes, flatsRes, categoriesRes, releaseRes] = await Promise.all([
-    supabase.from('users').select('role, revoked_at').returns<UserCountRow[]>(),
-    supabase.from('app_settings').select('*').eq('id', 1).maybeSingle<AppSettingsRow>(),
-    supabase
-      .from('flats')
-      .select('id, resident_name, is_vacant, fee_override_paise')
-      .returns<OnboardingFlatRow[]>(),
-    supabase
-      .from('categories')
-      .select('id, is_system, is_active')
-      .returns<OnboardingCategoryRow[]>(),
-    supabase
-      .from('app_release_config')
-      .select('latest_apk_version_name, latest_apk_version_code, latest_apk_sha256')
-      .eq('id', 1)
-      .maybeSingle<OnboardingReleaseRow>(),
-  ]);
+  const [usersRes, settingsRes, flatsRes, categoriesRes, releaseRes, liveBalancesRes] =
+    await Promise.all([
+      supabase.from('users').select('role, revoked_at').returns<UserCountRow[]>(),
+      supabase.from('app_settings').select('*').eq('id', 1).maybeSingle<AppSettingsRow>(),
+      supabase
+        .from('flats')
+        .select('id, resident_name, is_vacant, fee_override_paise')
+        .returns<OnboardingFlatRow[]>(),
+      supabase
+        .from('categories')
+        .select('id, is_system, is_active')
+        .returns<OnboardingCategoryRow[]>(),
+      supabase
+        .from('app_release_config')
+        .select('latest_apk_version_name, latest_apk_version_code, latest_apk_sha256')
+        .eq('id', 1)
+        .maybeSingle<OnboardingReleaseRow>(),
+      supabase.rpc('get_live_balances'),
+    ]);
 
   if (usersRes.error) {
     throw new Error(`Failed loading admin overview counts: ${usersRes.error.message}`);
@@ -67,6 +98,77 @@ export default async function AdminHomePage() {
   if (releaseRes.error) {
     throw new Error(`Failed loading release config for onboarding: ${releaseRes.error.message}`);
   }
+  if (liveBalancesRes.error) {
+    throw new Error(`Failed loading live balances: ${liveBalancesRes.error.message}`);
+  }
+
+  const liveBalances = parseLiveBalances(liveBalancesRes.data);
+  const openingBalanceDate = settingsRes.data?.opening_balance_date ?? `${currentIstMonth}-01`;
+  const billingStartMonth = settingsRes.data?.billing_start_month ?? currentIstMonth;
+
+  const isSelectedPreInception = isPreInceptionMonth(selectedMonth, openingBalanceDate);
+  const monthOptions = buildSelectableOverviewMonths(openingBalanceDate, currentIstMonth);
+  const sixMonthWindow = buildSixMonthWindow(selectedMonth);
+
+  const { minMonth: minGridMonth, maxMonth: maxGridMonth } = getMaintenanceMonthBounds(
+    billingStartMonth,
+    currentIstMonth,
+  );
+  const isSelectedInGridBounds =
+    compareYm(selectedMonth, minGridMonth) >= 0 && compareYm(selectedMonth, maxGridMonth) <= 0;
+
+  const nonPreInceptionMonths = sixMonthWindow.filter(
+    (ym) => !isPreInceptionMonth(ym, openingBalanceDate),
+  );
+
+  const [gridRes, ...summaryResponses] = await Promise.all([
+    isSelectedInGridBounds
+      ? supabase.rpc('get_flat_maintenance_grid', { p_month: selectedMonth })
+      : Promise.resolve({ data: null, error: null }),
+    ...nonPreInceptionMonths.map((ym) =>
+      supabase.rpc('get_monthly_summary', { p_month: ym }).then((res) => ({ ym, res })),
+    ),
+  ]);
+
+  if (gridRes.error) {
+    throw new Error(`Failed loading flat maintenance grid: ${gridRes.error.message}`);
+  }
+
+  const maintenanceGrid: FlatMaintenanceGridDto | null =
+    isSelectedInGridBounds && gridRes.data !== null ? parseFlatMaintenanceGrid(gridRes.data) : null;
+
+  const summaryByMonth = new Map<string, MonthlySummaryDto>();
+  for (const { ym, res } of summaryResponses) {
+    if (res.error) {
+      throw new Error(`Failed loading monthly summary for ${ym}: ${res.error.message}`);
+    }
+    summaryByMonth.set(ym, parseMonthlySummary(res.data));
+  }
+
+  const selectedSummary: MonthlySummaryDto | null = isSelectedPreInception
+    ? null
+    : (summaryByMonth.get(selectedMonth) ?? null);
+
+  const sixMonthSeries: SixMonthSeriesPoint[] = sixMonthWindow.map((ym) => {
+    const summary = summaryByMonth.get(ym);
+    if (!summary) {
+      return {
+        month: ym,
+        label: formatYearMonthLabel(ym),
+        isPreInception: true,
+        totalCreditsPaise: 0,
+        totalDebitsPaise: 0,
+      };
+    }
+
+    return {
+      month: ym,
+      label: formatYearMonthLabel(ym),
+      isPreInception: false,
+      totalCreditsPaise: summary.total_credits_paise,
+      totalDebitsPaise: summary.total_debits_paise,
+    };
+  });
 
   let pendingCount = 0;
   let activeCount = 0;
@@ -95,6 +197,17 @@ export default async function AdminHomePage() {
 
   return (
     <div className="admin-page-stack">
+      <AdminOverviewClient
+        selectedMonth={selectedMonth}
+        openingBalanceDate={openingBalanceDate}
+        isSelectedPreInception={isSelectedPreInception}
+        monthOptions={monthOptions}
+        liveBalances={liveBalances}
+        selectedSummary={selectedSummary}
+        maintenanceGrid={maintenanceGrid}
+        sixMonthSeries={sixMonthSeries}
+      />
+
       <section className="card" aria-labelledby="admin-heading">
         <header className="card-header">
           <p className="eyebrow">Overview</p>
