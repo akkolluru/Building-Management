@@ -82,7 +82,9 @@ function createInMemorySupabase(seed: {
           );
           return !hasNonExpiredSibling;
         })
-        .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id))
+        .sort(
+          (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id),
+        )
         .slice(0, Math.min(params.p_limit, 100));
 
       const claimed = eligible.map((row) => {
@@ -107,7 +109,12 @@ function createInMemorySupabase(seed: {
                 });
               }
               const matched = transactions
-                .filter((t) => col === 'receipt_storage_path' && t.receipt_storage_path && values.includes(t.receipt_storage_path))
+                .filter(
+                  (t) =>
+                    col === 'receipt_storage_path' &&
+                    t.receipt_storage_path &&
+                    values.includes(t.receipt_storage_path),
+                )
                 .map((t) => ({ receipt_storage_path: t.receipt_storage_path }));
               return Promise.resolve({ data: matched, error: null });
             }
@@ -123,7 +130,10 @@ function createInMemorySupabase(seed: {
                 .filter((l) => {
                   if (col !== 'audio_storage_path' || !l.audio_storage_path) return false;
                   if (!values.includes(l.audio_storage_path)) return false;
-                  if (excludeDiscardedAndFailed && (l.status === 'discarded' || l.status === 'failed')) {
+                  if (
+                    excludeDiscardedAndFailed &&
+                    (l.status === 'discarded' || l.status === 'failed')
+                  ) {
                     return false;
                   }
                   return true;

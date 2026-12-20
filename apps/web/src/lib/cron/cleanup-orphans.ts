@@ -117,7 +117,9 @@ async function listExpiredObjectsRecursive(
     });
 
     if (error) {
-      throw new Error(`Failed listing Storage bucket "${bucket}" at prefix "${prefix}": ${error.message}`);
+      throw new Error(
+        `Failed listing Storage bucket "${bucket}" at prefix "${prefix}": ${error.message}`,
+      );
     }
 
     const entries = (data ?? []) as StorageListEntry[];
@@ -187,7 +189,9 @@ async function fetchReferencedReceiptPaths(
       .in('receipt_storage_path', chunk);
 
     if (error) {
-      throw new Error(`Failed verifying receipt references in public.transactions: ${error.message}`);
+      throw new Error(
+        `Failed verifying receipt references in public.transactions: ${error.message}`,
+      );
     }
 
     for (const row of (data ?? []) as Array<{ receipt_storage_path: string | null }>) {
@@ -342,9 +346,7 @@ export async function runOrphanStorageCleanup(
       'receipts',
       orphanCutoffMs,
     );
-    candidateReceipts.sort(
-      (a, b) => a.createdAtMs - b.createdAtMs || a.path.localeCompare(b.path),
-    );
+    candidateReceipts.sort((a, b) => a.createdAtMs - b.createdAtMs || a.path.localeCompare(b.path));
 
     if (candidateReceipts.length > 0) {
       const candidatePaths = candidateReceipts.map((obj) => obj.path);
@@ -396,7 +398,6 @@ export async function runOrphanStorageCleanup(
 
       orphanVoiceFilesDeleted = removedCount;
       totalDeleted += removedCount;
-      remainingBudget = Math.max(0, remainingBudget - removedCount);
     }
   }
 
