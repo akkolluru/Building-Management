@@ -12,7 +12,9 @@ import {
   type AiInspectorStatusFilter,
   type AiParseLogRow,
   type AiParseLogsQueryClient,
+  type AudioLoadGuard,
   buildAiInspectorHref,
+  createAudioLoadGuard,
   createVoiceNoteSignedUrl,
   DEFAULT_AI_INSPECTOR_FILTERS,
   fetchAiParseLogsPage,
@@ -35,6 +37,7 @@ interface AiInspectorClientProps {
   initialPage: AiInspectorPageResult;
   initialFilters: AiInspectorFilters;
   displayNameLookup: Readonly<Record<string, string>>;
+  initialSelectedLog?: AiParseLogRow | null;
 }
 
 interface FilterDraft {
@@ -100,15 +103,19 @@ export function AiInspectorClient({
   initialPage,
   initialFilters,
   displayNameLookup,
+  initialSelectedLog = null,
 }: AiInspectorClientProps) {
   const router = useRouter();
   const idPrefix = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const audioLoadGuardRef = useRef<AudioLoadGuard>(
+    createAudioLoadGuard(initialSelectedLog?.id ?? null),
+  );
 
   const [pageData, setPageData] = useState<AiInspectorPageResult>(initialPage);
   const [appliedFilters, setAppliedFilters] = useState<AiInspectorFilters>(initialFilters);
   const [draft, setDraft] = useState<FilterDraft>(() => filtersToDraft(initialFilters));
-  const [selectedLog, setSelectedLog] = useState<AiParseLogRow | null>(null);
+  const [selectedLog, setSelectedLog] = useState<AiParseLogRow | null>(initialSelectedLog);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -120,24 +127,32 @@ export function AiInspectorClient({
     setPageData(initialPage);
     setAppliedFilters(initialFilters);
     setDraft(filtersToDraft(initialFilters));
-    setSelectedLog(null);
+    setSelectedLog(initialSelectedLog);
     setErrorMessage(null);
-  }, [initialPage, initialFilters]);
+  }, [initialPage, initialFilters, initialSelectedLog]);
 
   useEffect(() => {
     return attachLightDismissFallback(dialogRef.current);
   }, []);
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) {
-      return;
-    }
+    const guard = audioLoadGuardRef.current;
+    return () => {
+      guard.invalidate(null);
+    };
+  }, []);
 
-    // Strictly reset any previously minted signed URL whenever selection changes.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    // Invalidate any in-flight signed-URL request and reset audio state whenever selection changes.
+    audioLoadGuardRef.current.invalidate(selectedLog?.id ?? null);
     setSignedAudioUrl(null);
     setAudioError(null);
     setIsLoadingAudio(false);
+
+    if (!dialog) {
+      return;
+    }
 
     if (selectedLog) {
       if (!dialog.open) {
@@ -206,9 +221,13 @@ export function AiInspectorClient({
   }
 
   async function handleLoadAudio(): Promise<void> {
-    if (!selectedLog?.audio_storage_path || isLoadingAudio) {
+    const targetLogId = selectedLog?.id ?? null;
+    const storagePath = selectedLog?.audio_storage_path ?? null;
+    if (!targetLogId || !storagePath || isLoadingAudio) {
       return;
     }
+
+    const requestToken = audioLoadGuardRef.current.begin(targetLogId);
 
     setSignedAudioUrl(null);
     setAudioError(null);
@@ -216,14 +235,19 @@ export function AiInspectorClient({
 
     try {
       const supabase = getBrowserSupabaseClient();
-      const result = await createVoiceNoteSignedUrl(supabase, selectedLog.audio_storage_path);
+      const result = await createVoiceNoteSignedUrl(supabase, storagePath);
+      if (!audioLoadGuardRef.current.isCurrent(requestToken, targetLogId)) {
+        return;
+      }
       if (!result.ok) {
         setAudioError(result.error);
         return;
       }
       setSignedAudioUrl(result.signedUrl);
     } finally {
-      setIsLoadingAudio(false);
+      if (audioLoadGuardRef.current.isCurrent(requestToken, targetLogId)) {
+        setIsLoadingAudio(false);
+      }
     }
   }
 
@@ -529,6 +553,7 @@ export function AiInspectorClient({
           if (dialogRef.current) {
             dialogRef.current.returnValue = '';
           }
+          audioLoadGuardRef.current.invalidate(null);
           setSignedAudioUrl(null);
           setAudioError(null);
           setIsLoadingAudio(false);

@@ -62,6 +62,39 @@ export type VoiceSignedUrlResult =
       error: string;
     };
 
+export interface AudioLoadGuard {
+  /** Starts a new load request bound to `logId` and returns its monotonic token. */
+  begin(logId: string): number;
+  /** Invalidates any in-flight request (e.g., on log change, drawer close, or unmount). */
+  invalidate(nextActiveLogId: string | null): void;
+  /** Returns true only when `token` is still latest and `logId` is still the active selection. */
+  isCurrent(token: number, logId: string): boolean;
+}
+
+/**
+ * Tracks the active log selection and monotonic request sequence so stale in-flight
+ * signed-URL responses cannot overwrite a newly selected or closed drawer state.
+ */
+export function createAudioLoadGuard(initialLogId: string | null = null): AudioLoadGuard {
+  let activeLogId: string | null = initialLogId;
+  let sequence = 0;
+
+  return {
+    begin(logId: string): number {
+      activeLogId = logId;
+      sequence += 1;
+      return sequence;
+    },
+    invalidate(nextActiveLogId: string | null): void {
+      activeLogId = nextActiveLogId;
+      sequence += 1;
+    },
+    isCurrent(token: number, logId: string): boolean {
+      return token === sequence && activeLogId === logId;
+    },
+  };
+}
+
 export interface VoiceStorageBucketClient {
   createSignedUrl(
     path: string,
