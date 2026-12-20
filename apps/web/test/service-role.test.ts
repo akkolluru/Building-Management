@@ -25,7 +25,11 @@ vi.mock('@/lib/supabase/clients', () => ({
   noStoreFetch: fetch,
 }));
 
-import { adminRevokeGlobalSignOut, probeDatabaseHealth } from '@/lib/supabase/service-role';
+import {
+  adminRevokeGlobalSignOut,
+  cleanupOrphanedStorageObjects,
+  probeDatabaseHealth,
+} from '@/lib/supabase/service-role';
 
 const TARGET_USER_ID = '22222222-2222-2222-2222-222222222222';
 const OTHER_USER_ID = '33333333-3333-3333-3333-333333333333';
@@ -239,5 +243,100 @@ describe('probeDatabaseHealth unit tests', () => {
     setupHealthQuery({ data: null, error: null });
 
     await expect(probeDatabaseHealth()).rejects.toThrow(/app_settings singleton row is missing/);
+  });
+});
+
+describe('cleanupOrphanedStorageObjects unit tests (Site 4)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  function setupCleanupClient({
+    rpcResult = { data: [], error: null } as unknown,
+    listResult = { data: [], error: null } as unknown,
+    removeResult = { data: [], error: null } as unknown,
+    fromSelectResult = { data: [], error: null } as unknown,
+  } = {}) {
+    const rpc = vi.fn().mockResolvedValue(rpcResult);
+    const list = vi.fn().mockResolvedValue(listResult);
+    const remove = vi.fn().mockResolvedValue(removeResult);
+    const storageFrom = vi.fn().mockReturnValue({ list, remove });
+
+    const notFn = vi.fn().mockResolvedValue(fromSelectResult);
+    const inFn = vi.fn().mockReturnValue(
+      Object.assign(Promise.resolve(fromSelectResult), {
+        not: notFn,
+      }),
+    );
+    const select = vi.fn().mockReturnValue({ in: inFn });
+    const from = vi.fn().mockReturnValue({ select });
+
+    mockCreateClient.mockReturnValue({
+      rpc,
+      from,
+      storage: { from: storageFrom },
+    });
+
+    return { rpc, from, select, inFn, notFn, storageFrom, list, remove };
+  }
+
+  it('creates a private service_role client, calls claim_expired_voice_logs_for_purge with clamped limit, and returns structured summary', async () => {
+    const spies = setupCleanupClient({
+      rpcResult: {
+        data: [{ id: '11111111-1111-4111-8111-111111111111', audio_storage_path: 'u1/a.m4a' }],
+        error: null,
+      },
+      removeResult: {
+        data: [{ name: 'u1/a.m4a' }],
+        error: null,
+      },
+    });
+
+    const summary = await cleanupOrphanedStorageObjects({ maxObjects: 250 });
+
+    expect(mockCreateClient).toHaveBeenCalledTimes(1);
+    expect(spies.rpc).toHaveBeenCalledWith('claim_expired_voice_logs_for_purge', { p_limit: 100 });
+    expect(spies.storageFrom).toHaveBeenCalledWith('voice-notes');
+    expect(spies.remove).toHaveBeenCalledWith(['u1/a.m4a']);
+    expect(summary).toEqual({
+      expiredVoiceLogsClaimed: 1,
+      expiredVoiceFilesDeleted: 1,
+      orphanReceiptsDeleted: 0,
+      orphanVoiceFilesDeleted: 0,
+      totalDeleted: 1,
+      capReached: false,
+      errors: [],
+    });
+  });
+
+  it('propagates fatal RPC errors without swallowing them', async () => {
+    setupCleanupClient({
+      rpcResult: { data: null, error: { message: 'permission denied for function' } },
+    });
+
+    await expect(cleanupOrphanedStorageObjects()).rejects.toThrow(
+      /claim_expired_voice_logs_for_purge RPC failed: permission denied for function/,
+    );
+  });
+
+  it('records non-fatal storage remove errors in summary.errors without inflating deleted counts', async () => {
+    setupCleanupClient({
+      rpcResult: {
+        data: [{ id: '11111111-1111-4111-8111-111111111111', audio_storage_path: 'u1/fail.m4a' }],
+        error: null,
+      },
+      removeResult: {
+        data: null,
+        error: { message: 'storage backend timeout' },
+      },
+    });
+
+    const summary = await cleanupOrphanedStorageObjects();
+    expect(summary.expiredVoiceLogsClaimed).toBe(1);
+    expect(summary.expiredVoiceFilesDeleted).toBe(0);
+    expect(summary.totalDeleted).toBe(0);
+    expect(summary.errors).toEqual([
+      'Storage remove failed for bucket "voice-notes": storage backend timeout',
+    ]);
   });
 });
