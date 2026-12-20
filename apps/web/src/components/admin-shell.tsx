@@ -14,7 +14,6 @@ interface AdminShellProps {
 }
 
 const ROADMAP_MODULES: ReadonlyArray<{ label: string; sprint: string }> = [
-  { label: 'Audit Log', sprint: 'Sprint 5' },
   { label: 'AI Inspector', sprint: 'Sprint 7' },
 ];
 
@@ -54,6 +53,7 @@ export function AdminShell({ profile, pendingCount, flaggedCount, children }: Ad
   const isLedgerActive = isRouteActive(pathname, '/admin/ledger');
   const isMaintenanceActive = isRouteActive(pathname, '/admin/maintenance');
   const isUsersActive = isRouteActive(pathname, '/admin/users');
+  const isAuditActive = isRouteActive(pathname, '/admin/audit');
 
   const closeDrawer = useCallback((restoreFocus = true) => {
     const sidebar = sidebarRef.current;
@@ -312,6 +312,16 @@ export function AdminShell({ profile, pendingCount, flaggedCount, children }: Ad
                     <span className="visually-hidden">Pending Requests: </span>
                     {pendingCount}
                   </span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/admin/audit"
+                  className="admin-nav-link"
+                  data-testid="admin-nav-audit"
+                  {...(isAuditActive ? { 'aria-current': 'page' as const } : {})}
+                >
+                  <span>Audit Log</span>
                 </Link>
               </li>
             </ul>
