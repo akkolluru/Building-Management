@@ -352,7 +352,9 @@ export async function orchestrateParseEntry(
       };
     }
 
-    const ownerPathRegex = new RegExp(`^${escapeRegExp(user.id.toLowerCase())}/[0-9a-f-]{36}\\.m4a$`);
+    const ownerPathRegex = new RegExp(
+      `^${escapeRegExp(user.id.toLowerCase())}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.m4a$`,
+    );
     if (audioPath.includes('..') || !ownerPathRegex.test(audioPath)) {
       return {
         status: 403,

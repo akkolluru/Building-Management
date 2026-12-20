@@ -8,12 +8,14 @@ import {
   STORAGE_OBJECT_NOT_FOUND,
   SYSTEM_CATEGORY_SLUGS,
 } from '@repo/shared';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type GeminiParseContext,
   GeminiParseError,
   type GeminiParseSuccessResult,
 } from '@/lib/ai/gemini-parser-types';
+import { orchestrateParseEntry } from '@/lib/ai/parse-entry-orchestrator';
 import type * as ApiAuthModule from '@/lib/api-auth';
 
 const {
@@ -128,6 +130,11 @@ function createMockSupabase(config: MockSupabaseConfig = {}) {
   const selectedByTable: Record<string, string[]> = {};
   const categoryNeqCalls: Array<[string, unknown]> = [];
   const categoryEqCalls: Array<[string, unknown]> = [];
+  const rateLimitQueries: Array<{
+    eq: Array<[string, unknown]>;
+    gte: Array<[string, unknown]>;
+    lt: Array<[string, unknown]>;
+  }> = [];
   let rateLimitQueryCount = 0;
 
   const storageDownloadSpy = vi.fn().mockResolvedValue(
@@ -163,11 +170,24 @@ function createMockSupabase(config: MockSupabaseConfig = {}) {
           (selectedByTable[table] ??= []).push(cols);
           if (opts?.head) {
             rateLimitQueryCount += 1;
+            const queryRecord = {
+              eq: [] as Array<[string, unknown]>,
+              gte: [] as Array<[string, unknown]>,
+              lt: [] as Array<[string, unknown]>,
+            };
+            rateLimitQueries.push(queryRecord);
             let isDayQuery = false;
             const chain = {
-              eq: () => chain,
-              gte: () => chain,
-              lt: () => {
+              eq: (col: string, val: unknown) => {
+                queryRecord.eq.push([col, val]);
+                return chain;
+              },
+              gte: (col: string, val: unknown) => {
+                queryRecord.gte.push([col, val]);
+                return chain;
+              },
+              lt: (col: string, val: unknown) => {
+                queryRecord.lt.push([col, val]);
                 isDayQuery = true;
                 return chain;
               },
@@ -273,6 +293,7 @@ function createMockSupabase(config: MockSupabaseConfig = {}) {
     categoryNeqCalls,
     storageFromSpy,
     storageDownloadSpy,
+    rateLimitQueries,
     getRateLimitQueryCount: () => rateLimitQueryCount,
   };
 }
@@ -500,6 +521,29 @@ describe('POST /api/parse-entry route and orchestrator', () => {
     expect(await replayFailedRes.json()).toMatchObject({ code: 'PARSE_LOG_TERMINAL' });
     expect(mockParseWithGeminiFlash).not.toHaveBeenCalled();
 
+    const discardedMock = createMockSupabase({
+      existingLog: {
+        id: PARSE_LOG_ID_1,
+        status: 'discarded',
+        transcript: 'Flat 101 paid 3500',
+        raw_ai_response: { entries: SAMPLE_PARSED_ENTRIES, parse_warnings: [] },
+        skipped_entry_indices: [],
+      },
+    });
+    mockAuthenticatedTreasurer(discardedMock.supabase);
+
+    const replayDiscardedRes = await POST(
+      makeRequest({
+        client_request_id: CLIENT_REQ_ID_1,
+        input_mode: 'voice',
+        audio_storage_path: VALID_VOICE_PATH,
+        reference_date_ist: TODAY_IST,
+      }),
+    );
+    expect(replayDiscardedRes.status).toBe(409);
+    expect(await replayDiscardedRes.json()).toMatchObject({ code: 'PARSE_LOG_TERMINAL' });
+    expect(mockParseWithGeminiFlash).not.toHaveBeenCalled();
+
     // Retry with a fresh client_request_id reusing the exact same uploaded audio_storage_path
     const retryMock = createMockSupabase({ existingLog: null });
     mockAuthenticatedTreasurer(retryMock.supabase);
@@ -542,10 +586,14 @@ describe('POST /api/parse-entry route and orchestrator', () => {
     expect(res.headers.get('retry-after')).toBe('60');
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     expect(await res.json()).toMatchObject({ code: 'RATE_LIMIT_MINUTE' });
+    expect(mock.rateLimitQueries).toHaveLength(1);
+    expect(mock.rateLimitQueries[0]?.eq).toEqual([['created_by', TREASURER_ID]]);
+    expect(mock.rateLimitQueries[0]?.gte).toEqual([['created_at', expect.any(String)]]);
+    expect(mock.rateLimitQueries[0]?.lt).toEqual([]);
     expect(mockParseWithGeminiFlash).not.toHaveBeenCalled();
   });
 
-  it('returns 429 RATE_LIMIT_DAY when >= 100 logs exist in current IST day', async () => {
+  it('returns 429 RATE_LIMIT_DAY when >= 100 logs exist in current IST day and verifies IST UTC bounds', async () => {
     const mock = createMockSupabase({ minuteCount: 2, dayCount: 100 });
     mockAuthenticatedTreasurer(mock.supabase);
 
@@ -561,7 +609,46 @@ describe('POST /api/parse-entry route and orchestrator', () => {
     expect(res.status).toBe(429);
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     expect(await res.json()).toMatchObject({ code: 'RATE_LIMIT_DAY' });
+    expect(mock.rateLimitQueries).toHaveLength(2);
+    expect(mock.rateLimitQueries[0]?.eq).toEqual([['created_by', TREASURER_ID]]);
+    expect(mock.rateLimitQueries[1]?.eq).toEqual([['created_by', TREASURER_ID]]);
+    expect(mock.rateLimitQueries[1]?.gte).toEqual([
+      ['created_at', new Date(`${TODAY_IST}T00:00:00+05:30`).toISOString()],
+    ]);
+    expect(mock.rateLimitQueries[1]?.lt).toEqual([
+      ['created_at', new Date(`${TOMORROW_IST}T00:00:00+05:30`).toISOString()],
+    ]);
     expect(mockParseWithGeminiFlash).not.toHaveBeenCalled();
+
+    // Verify IST midnight rollover when UTC date differs from IST date (19:00 UTC == 00:30 IST next day)
+    const rolloverMock = createMockSupabase({ minuteCount: 0, dayCount: 100 });
+    const rolloverResult = await orchestrateParseEntry({
+      supabase: rolloverMock.supabase as unknown as SupabaseClient,
+      user: {
+        id: TREASURER_ID,
+        email: 'treasurer@example.com',
+        full_name: 'Treasurer User',
+        role: 'treasurer',
+        flat_id: null,
+        revoked_at: null,
+      },
+      payload: {
+        client_request_id: CLIENT_REQ_ID_2,
+        input_mode: 'text',
+        raw_text_input: 'Flat 101 paid 3500',
+        reference_date_ist: '2026-04-16',
+      },
+      now: new Date('2026-04-15T19:00:00.000Z'),
+    });
+
+    expect(rolloverResult.status).toBe(429);
+    expect(rolloverMock.rateLimitQueries[1]?.eq).toEqual([['created_by', TREASURER_ID]]);
+    expect(rolloverMock.rateLimitQueries[1]?.gte).toEqual([
+      ['created_at', '2026-04-15T18:30:00.000Z'],
+    ]);
+    expect(rolloverMock.rateLimitQueries[1]?.lt).toEqual([
+      ['created_at', '2026-04-16T18:30:00.000Z'],
+    ]);
   });
 
   it('returns 403 when audio_storage_path does not start with <user.id>/', async () => {
@@ -807,5 +894,103 @@ describe('POST /api/parse-entry route and orchestrator', () => {
     } finally {
       consoleErrorSpy.mockRestore();
     }
+  });
+
+  it('returns 400 on 0-byte voice blob and 502 on non-404 Storage download failure', async () => {
+    const emptyMock = createMockSupabase({
+      storageDownload: {
+        data: new Blob([], { type: 'audio/mp4' }),
+        error: null,
+      },
+    });
+    mockAuthenticatedTreasurer(emptyMock.supabase);
+
+    const emptyRes = await POST(
+      makeRequest({
+        client_request_id: CLIENT_REQ_ID_1,
+        input_mode: 'voice',
+        audio_storage_path: VALID_VOICE_PATH,
+        reference_date_ist: TODAY_IST,
+      }),
+    );
+    expect(emptyRes.status).toBe(400);
+    expect(emptyRes.headers.get('cache-control')).toBe('no-store, private');
+    expect(mockParseWithGeminiFlash).not.toHaveBeenCalled();
+
+    const storageErrMock = createMockSupabase({
+      storageDownload: {
+        data: null,
+        error: { statusCode: '500', message: 'Internal storage service error' },
+      },
+    });
+    mockAuthenticatedTreasurer(storageErrMock.supabase);
+
+    const storageErrRes = await POST(
+      makeRequest({
+        client_request_id: CLIENT_REQ_ID_2,
+        input_mode: 'voice',
+        audio_storage_path: VALID_VOICE_PATH,
+        reference_date_ist: TODAY_IST,
+      }),
+    );
+    expect(storageErrRes.status).toBe(502);
+    expect(storageErrRes.headers.get('cache-control')).toBe('no-store, private');
+    expect(mockParseWithGeminiFlash).not.toHaveBeenCalled();
+  });
+
+  it('returns 409 PARSE_LOG_CONFLICT when createAiParseLogViaServiceRole raises Postgres 23505', async () => {
+    const mock = createMockSupabase();
+    mockAuthenticatedTreasurer(mock.supabase);
+    mockParseWithGeminiFlash.mockResolvedValueOnce(SAMPLE_GEMINI_RESULT);
+    const conflictErr = Object.assign(
+      new Error('duplicate key value violates unique constraint'),
+      { code: '23505' },
+    );
+    mockCreateAiParseLogViaServiceRole.mockRejectedValueOnce(conflictErr);
+
+    const res = await POST(
+      makeRequest({
+        client_request_id: CLIENT_REQ_ID_1,
+        input_mode: 'text',
+        raw_text_input: 'Flat 101 paid 3500',
+        reference_date_ist: TODAY_IST,
+      }),
+    );
+
+    expect(res.status).toBe(409);
+    expect(res.headers.get('cache-control')).toBe('no-store, private');
+    expect(await res.json()).toMatchObject({ code: 'PARSE_LOG_CONFLICT' });
+  });
+
+  it('enforces strict UUID grouping in orchestrateParseEntry for direct callers', async () => {
+    const mock = createMockSupabase();
+
+    for (const malformedPath of [
+      `${TREASURER_ID}/------------------------------------.m4a`,
+      `${TREASURER_ID}/666666666666666666666666666666666666.m4a`,
+    ]) {
+      const result = await orchestrateParseEntry({
+        supabase: mock.supabase as unknown as SupabaseClient,
+        user: {
+          id: TREASURER_ID,
+          email: 'treasurer@example.com',
+          full_name: 'Treasurer User',
+          role: 'treasurer',
+          flat_id: null,
+          revoked_at: null,
+        },
+        payload: {
+          client_request_id: CLIENT_REQ_ID_1,
+          input_mode: 'voice',
+          audio_storage_path: malformedPath,
+          reference_date_ist: TODAY_IST,
+        },
+      });
+
+      expect(result.status).toBe(403);
+    }
+
+    expect(mock.storageDownloadSpy).not.toHaveBeenCalled();
+    expect(mockParseWithGeminiFlash).not.toHaveBeenCalled();
   });
 });
