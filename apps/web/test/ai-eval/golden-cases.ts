@@ -1,14 +1,6 @@
 import { getIstWeekday, SYSTEM_CATEGORY_SLUGS } from '@repo/shared';
-import type {
-  AiInputMode,
-  PaymentMode,
-  TransactionType,
-  TransferDirection,
-} from '@repo/shared';
-import type {
-  GeminiCategoryCatalogItem,
-  GeminiParseContext,
-} from '@/lib/ai/gemini-parser-types';
+import type { AiInputMode, PaymentMode, TransactionType, TransferDirection } from '@repo/shared';
+import type { GeminiCategoryCatalogItem, GeminiParseContext } from '@/lib/ai/gemini-parser-types';
 
 export type GoldenCaseCategory =
   | 'indian_phrasing'
@@ -109,9 +101,7 @@ export const EVAL_ACTIVE_CATEGORIES: readonly GeminiCategoryCatalogItem[] = [
   { slug: SYSTEM_CATEGORY_SLUGS.MAINTENANCE_REFUND, kind: 'debit' },
 ] as const;
 
-function rawEntry(
-  overrides: Partial<Record<string, unknown>>,
-): Record<string, unknown> {
+function rawEntry(overrides: Partial<Record<string, unknown>>): Record<string, unknown> {
   return {
     type: null,
     transfer_direction: null,
@@ -866,7 +856,8 @@ export const GOLDEN_TEXT_CASES: readonly GoldenEvalCase[] = [
   {
     id: 'xfer-01-cash-to-bank',
     category: 'transfer',
-    description: 'Cash deposit into society bank account sets cash_to_bank and nulls mode/category/flat',
+    description:
+      'Cash deposit into society bank account sets cash_to_bank and nulls mode/category/flat',
     inputMode: 'text',
     rawTextInput: 'Deposited 20000 cash into the society bank account today',
     referenceDateIst: EVAL_REFERENCE_DATE_IST,
@@ -1123,7 +1114,8 @@ export const GOLDEN_TEXT_CASES: readonly GoldenEvalCase[] = [
   {
     id: 'date-04-future-and-pre-inception-clamped',
     category: 'ist_dates',
-    description: 'Coerces future date (2026-12-25) and pre-inception date (2026-03-15) to null with warnings',
+    description:
+      'Coerces future date (2026-12-25) and pre-inception date (2026-03-15) to null with warnings',
     inputMode: 'text',
     rawTextInput:
       'Flat 402 will pay 3000 cash maintenance on 25/12/2026 and paid 3000 cash on 15/03/2026',
@@ -1261,7 +1253,8 @@ export const GOLDEN_TEXT_CASES: readonly GoldenEvalCase[] = [
   {
     id: 'amb-03-missing-type-category-mode-date',
     category: 'ambiguous',
-    description: 'Leaves type, payment_mode, category_slug, flat_number, and transaction_date null on vague note',
+    description:
+      'Leaves type, payment_mode, category_slug, flat_number, and transaction_date null on vague note',
     inputMode: 'text',
     rawTextInput: '5000 rupees settled',
     referenceDateIst: EVAL_REFERENCE_DATE_IST,

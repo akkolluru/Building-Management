@@ -64,7 +64,8 @@ export interface CaseEvaluationResult {
 }
 
 export interface ScorecardThresholdFailure {
-  readonly metric: 'fieldAccuracy' | 'zeroPiiCompliance' | 'noSilentDefaultCompliance' | 'p95LatencyMs';
+  readonly metric:
+    'fieldAccuracy' | 'zeroPiiCompliance' | 'noSilentDefaultCompliance' | 'p95LatencyMs';
   readonly message: string;
 }
 
@@ -333,10 +334,7 @@ export function calculateP95LatencyMs(latenciesMs: readonly number[]): number {
     return 0;
   }
   const sorted = [...latenciesMs].sort((a, b) => a - b);
-  const rankIndex = Math.min(
-    sorted.length - 1,
-    Math.max(0, Math.ceil(0.95 * sorted.length) - 1),
-  );
+  const rankIndex = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
   return sorted[rankIndex]!;
 }
 

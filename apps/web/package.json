@@ -10,6 +10,8 @@
     "typecheck": "next typegen && tsc -p tsconfig.json --noEmit",
     "lint": "eslint src test e2e next.config.ts vitest.config.ts playwright.config.ts",
     "test": "vitest run",
+    "test:ai-ci": "vitest run test/ai-eval/ai-eval-ci.test.ts",
+    "test:ai-live": "vitest run --config vitest.ai-live.config.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
