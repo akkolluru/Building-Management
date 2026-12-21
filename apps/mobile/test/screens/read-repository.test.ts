@@ -199,10 +199,7 @@ describe('MobileReadRepository', () => {
     expect(billingStart.data).toBe('2026-04');
 
     // Verify cache key for maintenance grid
-    const cachedGridRecord = await storage.getReadCache(
-      USER_A,
-      maintenanceGridCacheKey('2026-12'),
-    );
+    const cachedGridRecord = await storage.getReadCache(USER_A, maintenanceGridCacheKey('2026-12'));
     expect(cachedGridRecord).not.toBeNull();
 
     // 2. Switch offline -> hydrates directly from storage with cachedAtIso

@@ -131,8 +131,7 @@ export async function checkForApkUpdate({
     return null;
   }
 
-  const activeFetch =
-    fetchImpl ?? (globalThis as { fetch?: UpdateFetchImpl }).fetch;
+  const activeFetch = fetchImpl ?? (globalThis as { fetch?: UpdateFetchImpl }).fetch;
   if (typeof activeFetch !== 'function') {
     return null;
   }

@@ -19,11 +19,7 @@ export interface GoogleSignInPort {
 }
 
 export type GoogleSignInErrorCode =
-  | 'CANCELLED'
-  | 'PLAY_SERVICES_UNAVAILABLE'
-  | 'MISSING_ID_TOKEN'
-  | 'NOT_CONFIGURED'
-  | 'UNKNOWN';
+  'CANCELLED' | 'PLAY_SERVICES_UNAVAILABLE' | 'MISSING_ID_TOKEN' | 'NOT_CONFIGURED' | 'UNKNOWN';
 
 export class GoogleSignInError extends Error {
   readonly code: GoogleSignInErrorCode;

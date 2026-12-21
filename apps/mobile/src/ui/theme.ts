@@ -81,13 +81,7 @@ export const COLORS = {
 } as const;
 
 export type StatusBadgeKind =
-  | 'Paid'
-  | 'Partial'
-  | 'Pending'
-  | 'Exempt'
-  | 'Vacant'
-  | 'Flagged'
-  | 'Offline';
+  'Paid' | 'Partial' | 'Pending' | 'Exempt' | 'Vacant' | 'Flagged' | 'Offline';
 
 export interface StatusBadgePalette {
   backgroundColor: string;

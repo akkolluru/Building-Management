@@ -1,8 +1,4 @@
-import type {
-  MobileStoragePort,
-  ReadCacheKey,
-  ReadCacheRecord,
-} from '../contracts/index.js';
+import type { MobileStoragePort, ReadCacheKey, ReadCacheRecord } from '../contracts/index.js';
 import { DocumentFileStore, type FileSystemPort } from './file-store.js';
 import { PendingDraftsRepository, ReadCacheRepository } from './repositories.js';
 import { DATABASE_NAME, initializeStorageSchema } from './schema.js';

@@ -58,10 +58,7 @@ export class ExpoSqliteExecutor implements SqliteExecutor {
     return this.db.getFirstAsync<T>(source, [...params]);
   }
 
-  async getAllAsync<T>(
-    source: string,
-    params: readonly SqliteBindValue[] = [],
-  ): Promise<T[]> {
+  async getAllAsync<T>(source: string, params: readonly SqliteBindValue[] = []): Promise<T[]> {
     return this.db.getAllAsync<T>(source, [...params]);
   }
 
@@ -212,9 +209,7 @@ export class InMemorySqliteExecutor implements SqliteExecutor {
     this.readCache = new Map(
       snapshot.readCache.map((row) => [`${row.user_id}\0${row.cache_key}`, { ...row }]),
     );
-    this.pendingDrafts = new Map(
-      snapshot.pendingDrafts.map((row) => [row.id, { ...row }]),
-    );
+    this.pendingDrafts = new Map(snapshot.pendingDrafts.map((row) => [row.id, { ...row }]));
     this.pendingDraftEntries = new Map(
       snapshot.pendingDraftEntries.map((row) => [row.id, { ...row }]),
     );
@@ -494,10 +489,7 @@ export class InMemorySqliteExecutor implements SqliteExecutor {
     return rows[0] ?? null;
   }
 
-  async getAllAsync<T>(
-    source: string,
-    params: readonly SqliteBindValue[] = [],
-  ): Promise<T[]> {
+  async getAllAsync<T>(source: string, params: readonly SqliteBindValue[] = []): Promise<T[]> {
     const sql = normalizeSql(source);
 
     if (sql.toUpperCase() === 'PRAGMA JOURNAL_MODE') {

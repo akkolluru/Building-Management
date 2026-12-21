@@ -179,7 +179,10 @@ function createHarness() {
         expiresAtEpochSeconds: Math.floor(state.nowMs / 1000) + 3600,
       };
       state.session = session;
-      await secretStore.setItem('sb-project-auth-token', JSON.stringify({ access_token: session.accessToken }));
+      await secretStore.setItem(
+        'sb-project-auth-token',
+        JSON.stringify({ access_token: session.accessToken }),
+      );
       return { session, error: null };
     },
     async signOut() {

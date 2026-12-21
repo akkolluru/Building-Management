@@ -30,12 +30,7 @@ describe('mobile shared contracts', () => {
       'submitting',
       'confirmed',
     ]);
-    expect(PENDING_DRAFT_ENTRY_STATUSES).toEqual([
-      'pending',
-      'submitting',
-      'confirmed',
-      'skipped',
-    ]);
+    expect(PENDING_DRAFT_ENTRY_STATUSES).toEqual(['pending', 'submitting', 'confirmed', 'skipped']);
     expect(AUTH_STATUSES).toEqual([
       'loading',
       'unauthenticated',

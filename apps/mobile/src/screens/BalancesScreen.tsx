@@ -35,12 +35,7 @@ interface BalancesState {
   error: string | null;
 }
 
-export function BalancesScreen({
-  repository,
-  profile,
-  onSignOut,
-  testID,
-}: BalancesScreenProps) {
+export function BalancesScreen({ repository, profile, onSignOut, testID }: BalancesScreenProps) {
   const [state, setState] = useState<BalancesState>({
     data: null,
     fromCache: false,
@@ -108,7 +103,7 @@ export function BalancesScreen({
           label="Sign Out"
           variant="secondary"
           onPress={() => {
-            void onSignOut();
+            void onSignOut().catch(() => undefined);
           }}
           accessibilityLabel="Sign out of account"
           testID="balances-sign-out-button"
@@ -168,9 +163,7 @@ export function BalancesScreen({
             <InrAmountText paise={state.data.bank_paise} size="card" />
           </SeniorCard>
 
-          {state.error !== null ? (
-            <Text style={styles.inlineErrorText}>{state.error}</Text>
-          ) : null}
+          {state.error !== null ? <Text style={styles.inlineErrorText}>{state.error}</Text> : null}
 
           <SeniorButton
             label="Refresh Balances"

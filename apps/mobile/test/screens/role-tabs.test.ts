@@ -17,12 +17,7 @@ describe('Role-aware tab navigation', () => {
       'ledger',
       'maintenance',
     ]);
-    expect(getVisibleTabsForRole('admin')).toEqual([
-      'balances',
-      'record',
-      'ledger',
-      'maintenance',
-    ]);
+    expect(getVisibleTabsForRole('admin')).toEqual(['balances', 'record', 'ledger', 'maintenance']);
   });
 
   it('drops the record tab immediately when role changes from treasurer to member', () => {

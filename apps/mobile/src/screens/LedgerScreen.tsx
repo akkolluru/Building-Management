@@ -66,12 +66,7 @@ function resolveRowAmountDisplay(item: LedgerItemDto): {
   }
 }
 
-export function LedgerScreen({
-  repository,
-  profile,
-  onViewReceipt,
-  testID,
-}: LedgerScreenProps) {
+export function LedgerScreen({ repository, profile, onViewReceipt, testID }: LedgerScreenProps) {
   const [state, setState] = useState<LedgerState>({
     items: [],
     nextCursor: null,
@@ -98,20 +93,16 @@ export function LedgerScreen({
       try {
         const [pageResult, namesResult] = await Promise.all([
           repository.fetchLedgerPage(profile.user_id),
-          repository
-            .fetchActiveUserDisplayNames(profile.user_id)
-            .catch(() => null),
+          repository.fetchActiveUserDisplayNames(profile.user_id).catch(() => null),
         ]);
 
-        const lookup =
-          namesResult !== null ? buildDisplayNameLookup(namesResult.data) : {};
+        const lookup = namesResult !== null ? buildDisplayNameLookup(namesResult.data) : {};
 
         setState((prev) => ({
           items: deduplicateLedgerItems([], pageResult.data.items),
           nextCursor: pageResult.data.next_cursor,
           hasMore: pageResult.data.has_more,
-          displayNameLookup:
-            Object.keys(lookup).length > 0 ? lookup : prev.displayNameLookup,
+          displayNameLookup: Object.keys(lookup).length > 0 ? lookup : prev.displayNameLookup,
           fromCache: pageResult.fromCache,
           cachedAtIso: pageResult.cachedAtIso,
           loading: false,
@@ -167,7 +158,14 @@ export function LedgerScreen({
         error: message,
       }));
     }
-  }, [profile.user_id, repository, state.fromCache, state.hasMore, state.loadingMore, state.nextCursor]);
+  }, [
+    profile.user_id,
+    repository,
+    state.fromCache,
+    state.hasMore,
+    state.loadingMore,
+    state.nextCursor,
+  ]);
 
   useEffect(() => {
     void loadInitialPage(false);
@@ -235,10 +233,7 @@ export function LedgerScreen({
               accessibilityLabel={`${subtitle}, ${item.description}, tap for details`}
               onPress={() => setSelectedItem(item)}
               testID={`ledger-row-${item.id}`}
-              style={({ pressed }) => [
-                styles.rowCard,
-                pressed && styles.rowCardPressed,
-              ]}
+              style={({ pressed }) => [styles.rowCard, pressed && styles.rowCardPressed]}
             >
               <View style={styles.rowTop}>
                 <View style={styles.rowHeaderLeft}>

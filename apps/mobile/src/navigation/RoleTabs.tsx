@@ -49,10 +49,7 @@ export function getVisibleTabsForRole(role: ActiveUserRole): MobileTabId[] {
  * Ensures the currently active tab is valid for the user's latest role.
  * Immediately drops `'record'` and falls back to `'balances'` if role changes to `'member'`.
  */
-export function resolveActiveTabForRole(
-  activeTab: MobileTabId,
-  role: ActiveUserRole,
-): MobileTabId {
+export function resolveActiveTabForRole(activeTab: MobileTabId, role: ActiveUserRole): MobileTabId {
   const visibleTabs = getVisibleTabsForRole(role);
   return visibleTabs.includes(activeTab) ? activeTab : 'balances';
 }
@@ -95,10 +92,7 @@ export function RoleTabs({ role, activeTab, onSelectTab, style, testID }: RoleTa
             ]}
           >
             <View style={[styles.activeIndicator, isSelected && styles.activeIndicatorVisible]} />
-            <Text
-              numberOfLines={1}
-              style={[styles.tabLabel, isSelected && styles.tabLabelActive]}
-            >
+            <Text numberOfLines={1} style={[styles.tabLabel, isSelected && styles.tabLabelActive]}>
               {label}
             </Text>
           </Pressable>

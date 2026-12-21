@@ -121,8 +121,10 @@ export function isNetworkError(error: unknown): boolean {
   const message =
     error instanceof Error
       ? error.message.toLowerCase()
-      : typeof error === 'object' && 'message' in error && typeof (error as { message?: unknown }).message === 'string'
-        ? ((error as { message: string }).message).toLowerCase()
+      : typeof error === 'object' &&
+          'message' in error &&
+          typeof (error as { message?: unknown }).message === 'string'
+        ? (error as { message: string }).message.toLowerCase()
         : '';
 
   if (error instanceof TypeError && (message.includes('fetch') || message.includes('network'))) {
@@ -325,10 +327,7 @@ export class AuthController {
     }
 
     if (isRevocationError(sessionResult.error)) {
-      return this.performRevocationWipe(
-        cachedProfile?.user_id ?? null,
-        DEFAULT_REVOCATION_MESSAGE,
-      );
+      return this.performRevocationWipe(cachedProfile?.user_id ?? null, DEFAULT_REVOCATION_MESSAGE);
     }
 
     if (isNetworkError(sessionResult.error)) {
@@ -338,7 +337,11 @@ export class AuthController {
     let activeSession = sessionResult.session;
 
     if (activeSession === null) {
-      if (cachedProfile !== null && cachedProfile.role !== 'revoked' && this.isOnline !== undefined) {
+      if (
+        cachedProfile !== null &&
+        cachedProfile.role !== 'revoked' &&
+        this.isOnline !== undefined
+      ) {
         const online = await this.isOnline().catch(() => false);
         if (!online) {
           return this.retainOfflineSessionIfAvailable(cachedProfile, null);

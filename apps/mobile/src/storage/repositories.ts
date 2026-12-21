@@ -119,7 +119,10 @@ function mapDraftRow(row: PendingDraftRow): PendingDraftRecord {
     reference_date_ist: row.reference_date_ist,
     ai_parse_log_id: row.ai_parse_log_id,
     transcript: row.transcript,
-    parse_warnings: parseJson<string[]>(row.parse_warnings_json, `pending_drafts(${row.id}).parse_warnings_json`),
+    parse_warnings: parseJson<string[]>(
+      row.parse_warnings_json,
+      `pending_drafts(${row.id}).parse_warnings_json`,
+    ),
     error_message: row.error_message,
     created_at_iso: row.created_at_iso,
     updated_at_iso: row.updated_at_iso,
@@ -226,7 +229,10 @@ export class PendingDraftsRepository {
   async upsertDraft(draft: PendingDraftRecord): Promise<PendingDraftRecord> {
     const validUserId = assertValidUserId(draft.user_id);
     const validId = assertNonEmptyString(draft.id, 'draft.id');
-    const validClientReqId = assertNonEmptyString(draft.client_request_id, 'draft.client_request_id');
+    const validClientReqId = assertNonEmptyString(
+      draft.client_request_id,
+      'draft.client_request_id',
+    );
     const validStatus = assertValidDraftStatus(draft.status);
 
     await this.executor.runAsync(

@@ -161,7 +161,9 @@ export class DocumentFileStore {
       );
     }
     if (rawDocDir.includes('..') || rawDocDir.includes('\0')) {
-      throw new StorageValidationError('documentDirectory contains disallowed traversal characters');
+      throw new StorageValidationError(
+        'documentDirectory contains disallowed traversal characters',
+      );
     }
     return normalizeDirectoryUri(rawDocDir);
   }

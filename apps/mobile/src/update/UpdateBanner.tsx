@@ -58,9 +58,7 @@ export function UpdateBanner({
       {...(style !== undefined ? { style } : {})}
       {...(testID !== undefined ? { testID } : {})}
     >
-      {trimmedNotes.length > 0 ? (
-        <Text style={styles.releaseNotes}>{trimmedNotes}</Text>
-      ) : null}
+      {trimmedNotes.length > 0 ? <Text style={styles.releaseNotes}>{trimmedNotes}</Text> : null}
 
       <View style={styles.actions}>
         <SeniorButton

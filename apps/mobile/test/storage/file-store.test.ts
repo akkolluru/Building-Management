@@ -26,7 +26,9 @@ describe('DocumentFileStore (durable documentDirectory enforcement)', () => {
     expect(receiptDraftPath).toBe(
       'file:///data/user/0/app/files/pending_drafts/user-101/draft-abc_entry_2.jpg',
     );
-    expect(cachedReceiptPath).toBe('file:///data/user/0/app/files/receipt_cache/user-101/tx-55.pdf');
+    expect(cachedReceiptPath).toBe(
+      'file:///data/user/0/app/files/receipt_cache/user-101/tx-55.pdf',
+    );
   });
 
   it('rejects null or empty documentDirectory (never falls back to cacheDirectory)', async () => {

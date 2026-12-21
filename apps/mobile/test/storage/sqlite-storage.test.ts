@@ -1,9 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import {
-  maintenanceGridCacheKey,
-  type PendingDraftRecord,
-} from '../../src/contracts/index.js';
+import { maintenanceGridCacheKey, type PendingDraftRecord } from '../../src/contracts/index.js';
 import {
   DocumentFileStore,
   InMemoryFileSystemPort,
@@ -114,10 +111,7 @@ class NodeSqliteTestExecutor implements SqliteExecutor {
     return (row as T | undefined) ?? null;
   }
 
-  async getAllAsync<T>(
-    source: string,
-    params: readonly SqliteBindValue[] = [],
-  ): Promise<T[]> {
+  async getAllAsync<T>(source: string, params: readonly SqliteBindValue[] = []): Promise<T[]> {
     const stmt = this.db.prepare(source);
     return stmt.all(...toNodeSqliteParams(params)) as T[];
   }
@@ -150,18 +144,19 @@ describe('MobileStorageService & SQLite persistence (InMemorySqliteExecutor)', (
     await storage.initialize();
     expect(executor.getJournalMode()).toBe('wal');
     expect(executor.isForeignKeysEnabled()).toBe(true);
-    expect(executor.getTables()).toEqual([
-      'pending_draft_entries',
-      'pending_drafts',
-      'read_cache',
-    ]);
+    expect(executor.getTables()).toEqual(['pending_draft_entries', 'pending_drafts', 'read_cache']);
     expect(executor.getIndexes()).toEqual([
       'idx_pending_draft_entries_draft',
       'idx_pending_draft_entries_user',
       'idx_pending_drafts_user_created',
     ]);
 
-    await storage.setReadCache('user-a', 'live_balances', { cash: 12000 }, '2026-04-10T10:00:00.000Z');
+    await storage.setReadCache(
+      'user-a',
+      'live_balances',
+      { cash: 12000 },
+      '2026-04-10T10:00:00.000Z',
+    );
 
     // Re-running initialize must be completely idempotent and preserve existing rows
     await storage.initialize();
@@ -301,9 +296,9 @@ describe('MobileStorageService & SQLite persistence (InMemorySqliteExecutor)', (
     expect(await fs.existsAsync(receiptA)).toBe(false);
 
     // user-b is 100% intact
-    expect(await storage.getReadCache<{ balance: number }>('user-b', 'live_balances')).toMatchObject(
-      { payload: { balance: 2000 } },
-    );
+    expect(
+      await storage.getReadCache<{ balance: number }>('user-b', 'live_balances'),
+    ).toMatchObject({ payload: { balance: 2000 } });
     expect(await storage.drafts.listDraftsByUser('user-b')).toHaveLength(1);
     expect(await storage.drafts.listEntriesByDraft('user-b', 'draft-b')).toHaveLength(1);
     expect(await fs.existsAsync(audioB)).toBe(true);
@@ -391,8 +386,20 @@ describe('Real SQLite engine verification (node:sqlite DatabaseSync)', () => {
       makeDraft({ id: 'd-1', user_id: 'user-1', client_request_id: 'c-1' }),
     );
     await storage.drafts.upsertDraftEntries('user-1', 'd-1', [
-      makeEntry({ id: 'e-1', draft_id: 'd-1', user_id: 'user-1', entry_index: 0, client_request_id: 'ce-1' }),
-      makeEntry({ id: 'e-2', draft_id: 'd-1', user_id: 'user-1', entry_index: 1, client_request_id: 'ce-2' }),
+      makeEntry({
+        id: 'e-1',
+        draft_id: 'd-1',
+        user_id: 'user-1',
+        entry_index: 0,
+        client_request_id: 'ce-1',
+      }),
+      makeEntry({
+        id: 'e-2',
+        draft_id: 'd-1',
+        user_id: 'user-1',
+        entry_index: 1,
+        client_request_id: 'ce-2',
+      }),
     ]);
 
     expect(await storage.drafts.updateDraftStatus('user-1', 'd-1', 'parsed_ready')).toBe(true);

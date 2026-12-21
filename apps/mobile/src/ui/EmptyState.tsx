@@ -26,11 +26,7 @@ export function EmptyState({
   return (
     <View
       {...(testID !== undefined ? { testID } : {})}
-      style={[
-        styles.container,
-        tone === 'error' && styles.errorContainer,
-        style,
-      ]}
+      style={[styles.container, tone === 'error' && styles.errorContainer, style]}
     >
       <Text style={[styles.title, tone === 'error' && styles.errorTitle]}>{title}</Text>
       {description !== undefined && description.length > 0 ? (

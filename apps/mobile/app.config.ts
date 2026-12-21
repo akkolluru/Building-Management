@@ -11,9 +11,7 @@ export interface MobilePublicExtraConfig {
  * Builds the Expo app configuration from public-only environment variables.
  * Never reads or exposes SUPABASE_SERVICE_ROLE_KEY or other server secrets.
  */
-export function buildExpoConfig(
-  env: Record<string, string | undefined> = process.env,
-): ExpoConfig {
+export function buildExpoConfig(env: Record<string, string | undefined> = process.env): ExpoConfig {
   const extra: MobilePublicExtraConfig = {
     supabaseUrl: env['EXPO_PUBLIC_SUPABASE_URL']?.trim() ?? '',
     supabaseAnonKey: env['EXPO_PUBLIC_SUPABASE_ANON_KEY']?.trim() ?? '',

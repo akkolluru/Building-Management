@@ -23,11 +23,7 @@ export interface AuthProviderProps {
   children: ReactNode;
 }
 
-export function AuthProvider({
-  controller,
-  autoInitialize = true,
-  children,
-}: AuthProviderProps) {
+export function AuthProvider({ controller, autoInitialize = true, children }: AuthProviderProps) {
   const [snapshot, setSnapshot] = useState<AuthSnapshot>(() => controller.getSnapshot());
 
   useEffect(() => {
@@ -35,7 +31,7 @@ export function AuthProvider({
     const unsubscribe = controller.subscribe(setSnapshot);
 
     if (autoInitialize) {
-      void controller.initialize();
+      void controller.initialize().catch(() => undefined);
     }
 
     return unsubscribe;

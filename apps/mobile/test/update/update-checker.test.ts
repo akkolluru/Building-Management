@@ -109,9 +109,7 @@ describe('validatePinnedApkUrl', () => {
   it('accepts valid pinned HTTPS GitHub Releases APK URLs', () => {
     expect(validatePinnedApkUrl(VALID_APK_URL)).toBe(true);
     expect(
-      validatePinnedApkUrl(
-        `${APK_RELEASES_URL_PREFIX}v2.0.0-rc1/building_maintenance_v2.apk`,
-      ),
+      validatePinnedApkUrl(`${APK_RELEASES_URL_PREFIX}v2.0.0-rc1/building_maintenance_v2.apk`),
     ).toBe(true);
   });
 

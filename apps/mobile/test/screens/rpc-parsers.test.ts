@@ -189,9 +189,9 @@ describe('RPC parsers', () => {
       billing_start_month: '2026-04',
     });
 
-    expect(() =>
-      parseAppSettingsBillingStart({ billing_start_month: '2026-04-01' }),
-    ).toThrow(/Invalid app_settings billing_start_month/);
+    expect(() => parseAppSettingsBillingStart({ billing_start_month: '2026-04-01' })).toThrow(
+      /Invalid app_settings billing_start_month/,
+    );
   });
 });
 

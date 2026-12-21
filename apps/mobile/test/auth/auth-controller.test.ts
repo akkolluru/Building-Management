@@ -34,7 +34,7 @@ const CACHED_TREASURER: CachedUserProfile = {
 function createMockStorage() {
   return {
     async getReadCache<T>() {
-      return null as Awaited<ReturnType<MobileStoragePort['getReadCache']>> & T | null;
+      return null as (Awaited<ReturnType<MobileStoragePort['getReadCache']>> & T) | null;
     },
     async setReadCache<T>(userId: string, key: string, payload: T, updatedAtIso?: string) {
       return {

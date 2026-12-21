@@ -24,7 +24,8 @@ interface SecurityFlagsPluginModule {
   BLOCKED_PERMISSIONS: Set<string>;
 }
 
-const securityPlugin = require('../plugins/withAndroidSecurityFlags.cjs') as SecurityFlagsPluginModule;
+const securityPlugin =
+  require('../plugins/withAndroidSecurityFlags.cjs') as SecurityFlagsPluginModule;
 
 describe('withAndroidSecurityFlags config plugin', () => {
   it('sets allowBackup="false" and usesCleartextTraffic="false" on application', () => {
@@ -39,9 +40,7 @@ describe('withAndroidSecurityFlags config plugin', () => {
             },
           },
         ],
-        'uses-permission': [
-          { $: { 'android:name': 'android.permission.INTERNET' } },
-        ],
+        'uses-permission': [{ $: { 'android:name': 'android.permission.INTERNET' } }],
       },
     };
 
@@ -69,10 +68,7 @@ describe('withAndroidSecurityFlags config plugin', () => {
       (item) => item.$['android:name'],
     );
 
-    expect(permissions).toEqual([
-      'android.permission.INTERNET',
-      'android.permission.VIBRATE',
-    ]);
+    expect(permissions).toEqual(['android.permission.INTERNET', 'android.permission.VIBRATE']);
     expect(permissions).not.toContain('android.permission.REQUEST_INSTALL_PACKAGES');
   });
 

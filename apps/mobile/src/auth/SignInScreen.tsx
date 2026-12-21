@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { COLORS, LINE_HEIGHTS, SENIOR_THEME, SPACING, TYPOGRAPHY, SeniorButton, SeniorCard } from '../ui/index.js';
+import {
+  COLORS,
+  LINE_HEIGHTS,
+  SENIOR_THEME,
+  SPACING,
+  TYPOGRAPHY,
+  SeniorButton,
+  SeniorCard,
+} from '../ui/index.js';
 import { useAuth } from './AuthProvider.js';
 import { GoogleSignInError } from './google-signin.js';
 
@@ -49,10 +57,7 @@ export function SignInScreenView({
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <ScrollView
-        contentContainerStyle={styles.container}
-        keyboardShouldPersistTaps="handled"
-      >
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.headerBlock}>
           <Text style={styles.appTitle}>Building Accounts</Text>
           <Text style={styles.appSubtitle}>
@@ -61,21 +66,13 @@ export function SignInScreenView({
         </View>
 
         {bannerText !== null ? (
-          <SeniorCard
-            tone="danger"
-            title="Access Revoked"
-            testID="signin-revocation-banner"
-          >
+          <SeniorCard tone="danger" title="Access Revoked" testID="signin-revocation-banner">
             <Text style={styles.bannerText}>{bannerText}</Text>
           </SeniorCard>
         ) : null}
 
         {errorMessage !== null ? (
-          <SeniorCard
-            tone="warning"
-            title="Sign-In Not Completed"
-            testID="signin-error-banner"
-          >
+          <SeniorCard tone="warning" title="Sign-In Not Completed" testID="signin-error-banner">
             <Text style={styles.warningText}>{errorMessage}</Text>
           </SeniorCard>
         ) : null}

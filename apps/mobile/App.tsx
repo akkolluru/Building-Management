@@ -163,11 +163,7 @@ function AuthenticatedShell({ repository, role }: AuthenticatedShellProps) {
         ) : null}
 
         {effectiveTab === 'ledger' ? (
-          <LedgerScreen
-            repository={repository}
-            profile={profile}
-            testID="screen-ledger"
-          />
+          <LedgerScreen repository={repository} profile={profile} testID="screen-ledger" />
         ) : null}
 
         {effectiveTab === 'maintenance' ? (
@@ -209,8 +205,11 @@ function AppContent({ config, repository }: AppContentProps) {
       const wasOnline = wasOnlineRef.current;
       wasOnlineRef.current = isNowOnline;
 
-      if (isNowOnline && (wasOnline === false || (wasOnline === null && isOfflineSessionRef.current))) {
-        void refreshProfile();
+      if (
+        isNowOnline &&
+        (wasOnline === false || (wasOnline === null && isOfflineSessionRef.current))
+      ) {
+        void refreshProfile().catch(() => undefined);
       }
     });
 
@@ -255,12 +254,7 @@ function AppContent({ config, repository }: AppContentProps) {
       return <PendingApprovalScreen />;
     }
     if (status === 'authenticated' && profile !== null && isActiveUserRole(profile.role)) {
-      return (
-        <AuthenticatedShell
-          repository={repository}
-          role={profile.role as ActiveUserRole}
-        />
-      );
+      return <AuthenticatedShell repository={repository} role={profile.role as ActiveUserRole} />;
     }
     return <SignInScreen />;
   };

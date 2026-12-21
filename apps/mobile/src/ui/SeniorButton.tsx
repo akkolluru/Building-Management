@@ -33,9 +33,7 @@ export interface SeniorButtonProps {
 
 export function resolveButtonMinHeight(variant: SeniorButtonVariant): number {
   const height =
-    variant === 'primary' || variant === 'danger'
-      ? PRIMARY_CTA_HEIGHT_DP
-      : SECONDARY_CTA_HEIGHT_DP;
+    variant === 'primary' || variant === 'danger' ? PRIMARY_CTA_HEIGHT_DP : SECONDARY_CTA_HEIGHT_DP;
   return Math.max(height, MIN_TOUCH_TARGET_DP);
 }
 
@@ -73,7 +71,10 @@ export function SeniorButton({
         variant === 'ghost' && styles.ghost,
         pressed && !isDisabled && variant === 'primary' && styles.primaryPressed,
         pressed && !isDisabled && variant === 'danger' && styles.dangerPressed,
-        pressed && !isDisabled && (variant === 'secondary' || variant === 'ghost') && styles.ghostPressed,
+        pressed &&
+          !isDisabled &&
+          (variant === 'secondary' || variant === 'ghost') &&
+          styles.ghostPressed,
         isDisabled && styles.disabled,
         style,
       ]}

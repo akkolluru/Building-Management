@@ -262,9 +262,7 @@ export function MaintenanceScreen({
             </View>
           </SeniorCard>
 
-          {state.error !== null ? (
-            <Text style={styles.inlineErrorText}>{state.error}</Text>
-          ) : null}
+          {state.error !== null ? <Text style={styles.inlineErrorText}>{state.error}</Text> : null}
 
           <View style={styles.flatList}>
             {state.grid.rows.map((row) => {
@@ -310,11 +308,7 @@ export function MaintenanceScreen({
                   {row.cumulative_arrears_paise > 0 ? (
                     <View style={styles.arrearsBanner}>
                       <Text style={styles.arrearsLabel}>Cumulative Arrears:</Text>
-                      <InrAmountText
-                        paise={row.cumulative_arrears_paise}
-                        size="row"
-                        tone="debit"
-                      />
+                      <InrAmountText paise={row.cumulative_arrears_paise} size="row" tone="debit" />
                     </View>
                   ) : null}
                 </View>

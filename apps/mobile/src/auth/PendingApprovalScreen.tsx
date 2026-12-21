@@ -1,13 +1,6 @@
 import { MAX_REQUESTED_FLAT_LENGTH, MAX_REQUESTED_NAME_LENGTH } from '@repo/shared';
 import { useState } from 'react';
-import {
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { SafeAreaView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { AccessRequestInput } from '../contracts/index.js';
 import {
   COLORS,
@@ -109,10 +102,7 @@ export function PendingApprovalScreenView({
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <ScrollView
-        contentContainerStyle={styles.container}
-        keyboardShouldPersistTaps="handled"
-      >
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <View style={styles.headerBlock}>
           <Text style={styles.title}>Approval Pending</Text>
           <Text style={styles.subtitle}>
