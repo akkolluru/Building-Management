@@ -219,7 +219,7 @@ describe('REL-02 GitHub release packaging utilities', () => {
     expect(result).toEqual({ ok: true, mismatches: [] });
   });
 
-  it('reports exact field mismatches when versionCode, URL, or SHA-256 differ', async () => {
+  it('reports exact field mismatches when versionCode, versionName, URL, or SHA-256 differ', async () => {
     const expectedMetadata = {
       latest_apk_version_code: 2,
       latest_apk_version_name: '1.1.0',
@@ -232,7 +232,7 @@ describe('REL-02 GitHub release packaging utilities', () => {
       status: 200,
       json: async () => ({
         latest_apk_version_code: 1,
-        latest_apk_version_name: '1.1.0',
+        latest_apk_version_name: '1.0.0',
         latest_apk_url: `${APK_RELEASES_URL_PREFIX}v1.0.0/apartment-ledger-v1.0.0.apk`,
         latest_apk_sha256: 'c'.repeat(64),
         release_notes: '',
@@ -248,6 +248,7 @@ describe('REL-02 GitHub release packaging utilities', () => {
     expect(result.ok).toBe(false);
     expect(result.mismatches.map((m) => m.field)).toEqual([
       'latest_apk_version_code',
+      'latest_apk_version_name',
       'latest_apk_url',
       'latest_apk_sha256',
     ]);
@@ -257,14 +258,51 @@ describe('REL-02 GitHub release packaging utilities', () => {
       actual: 1,
     });
     expect(result.mismatches[1]).toMatchObject({
+      field: 'latest_apk_version_name',
+      expected: '1.1.0',
+      actual: '1.0.0',
+    });
+    expect(result.mismatches[2]).toMatchObject({
       field: 'latest_apk_url',
       expected: expectedMetadata.latest_apk_url,
       actual: `${APK_RELEASES_URL_PREFIX}v1.0.0/apartment-ledger-v1.0.0.apk`,
     });
-    expect(result.mismatches[2]).toMatchObject({
+    expect(result.mismatches[3]).toMatchObject({
       field: 'latest_apk_sha256',
       expected: 'b'.repeat(64),
       actual: 'c'.repeat(64),
+    });
+  });
+
+  it('reports isolated latest_apk_version_name mismatch when other metadata fields match', async () => {
+    const expectedMetadata = {
+      latest_apk_version_code: 2,
+      latest_apk_version_name: '1.1.0',
+      latest_apk_url: `${APK_RELEASES_URL_PREFIX}v1.1.0/apartment-ledger-v1.1.0.apk`,
+      latest_apk_sha256: 'b'.repeat(64),
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ...expectedMetadata,
+        latest_apk_version_name: '1.0.9',
+      }),
+    });
+
+    const result = await verifyLiveAppVersionMatches({
+      baseUrl: 'https://ledger.example.com',
+      expectedMetadata,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.mismatches).toHaveLength(1);
+    expect(result.mismatches[0]).toMatchObject({
+      field: 'latest_apk_version_name',
+      expected: '1.1.0',
+      actual: '1.0.9',
     });
   });
 
@@ -278,7 +316,7 @@ describe('REL-02 GitHub release packaging utilities', () => {
     const result = await verifyLiveAppVersionMatches({
       baseUrl: 'https://ledger.example.com',
       expectedMetadata: {
-        latest_apk_version_code: 1,
+        latest_apk_version_code: 2,
         latest_apk_version_name: '1.0.0',
         latest_apk_url: `${APK_RELEASES_URL_PREFIX}v1.0.0/apartment-ledger-v1.0.0.apk`,
         latest_apk_sha256: 'd'.repeat(64),
@@ -292,6 +330,67 @@ describe('REL-02 GitHub release packaging utilities', () => {
       field: 'http_status',
       expected: 200,
       actual: 503,
+    });
+  });
+
+  it('reports http_request and json_body errors when /api/app-version fails or returns invalid JSON', async () => {
+    const expectedMetadata = {
+      latest_apk_version_code: 2,
+      latest_apk_version_name: '1.0.0',
+      latest_apk_url: `${APK_RELEASES_URL_PREFIX}v1.0.0/apartment-ledger-v1.0.0.apk`,
+      latest_apk_sha256: 'd'.repeat(64),
+    };
+
+    const networkErrorFetch = vi.fn().mockRejectedValue(new Error('ECONNREFUSED'));
+    const networkResult = await verifyLiveAppVersionMatches({
+      baseUrl: 'https://ledger.example.com',
+      expectedMetadata,
+      fetchImpl: networkErrorFetch as unknown as typeof fetch,
+    });
+    expect(networkResult.ok).toBe(false);
+    expect(networkResult.mismatches).toHaveLength(1);
+    expect(networkResult.mismatches[0]).toMatchObject({
+      field: 'http_request',
+      expected: 'HTTP 200',
+      actual: 'ECONNREFUSED',
+    });
+
+    const invalidJsonFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('Unexpected token < in JSON');
+      },
+    });
+    const invalidJsonResult = await verifyLiveAppVersionMatches({
+      baseUrl: 'https://ledger.example.com',
+      expectedMetadata,
+      fetchImpl: invalidJsonFetch as unknown as typeof fetch,
+    });
+    expect(invalidJsonResult.ok).toBe(false);
+    expect(invalidJsonResult.mismatches).toHaveLength(1);
+    expect(invalidJsonResult.mismatches[0]).toMatchObject({
+      field: 'json_body',
+      expected: 'Valid JSON object',
+      actual: 'Unexpected token < in JSON',
+    });
+
+    const nonObjectJsonFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ['not-an-object'],
+    });
+    const nonObjectResult = await verifyLiveAppVersionMatches({
+      baseUrl: 'https://ledger.example.com',
+      expectedMetadata,
+      fetchImpl: nonObjectJsonFetch as unknown as typeof fetch,
+    });
+    expect(nonObjectResult.ok).toBe(false);
+    expect(nonObjectResult.mismatches).toHaveLength(1);
+    expect(nonObjectResult.mismatches[0]).toMatchObject({
+      field: 'json_body',
+      expected: 'JSON object',
+      actual: ['not-an-object'],
     });
   });
 

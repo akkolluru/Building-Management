@@ -13,7 +13,7 @@ This runbook documents how to package a signed Android release APK, publish it t
 
 ## 2. Pre-Flight: Verify Signed APK & Manifest Security Flags
 
-1. Obtain the signed release APK (for example, `apartment-ledger-v1.0.0.apk` built from `apps/mobile` with `android.package = "com.apartment.maintenanceledger"` and matching `android.versionCode` / `version`).
+1. Obtain the signed release APK (for example, `apartment-ledger-v1.0.0.apk` built from `apps/mobile` with `android.package = "com.apartment.maintenanceledger"` and matching `android.versionCode` / `version` — set `android.versionCode >= 2` when registering via `/admin/config/release` against a freshly seeded database whose `app_release_config` row starts at `versionCode = 1`).
 2. Verify that `android.permission.REQUEST_INSTALL_PACKAGES` is absent from the signed APK manifest (and from generated `AndroidManifest.xml` when running Expo prebuild):
 
 ```bash
@@ -35,7 +35,7 @@ Run [`scripts/release/package-github-release.mjs`](../../scripts/release/package
 node scripts/release/package-github-release.mjs \
   --apk dist/release/apartment-ledger-v1.0.0.apk \
   --version 1.0.0 \
-  --version-code 1 \
+  --version-code 2 \
   --notes "Initial v1.0.0 production release." \
   --repo akkolluru/Building-Management \
   --out-dir dist/release
@@ -54,7 +54,7 @@ Expected generated files in `dist/release/`:
 
 ```json
 {
-  "latest_apk_version_code": 1,
+  "latest_apk_version_code": 2,
   "latest_apk_version_name": "1.0.0",
   "latest_apk_url": "https://github.com/akkolluru/Building-Management/releases/download/v1.0.0/apartment-ledger-v1.0.0.apk",
   "latest_apk_sha256": "<64-char lowercase hex>",
@@ -62,7 +62,10 @@ Expected generated files in `dist/release/`:
 }
 ```
 
-> **Note on `versionCode`:** For `v1.0.0` (`versionCode: 1`), `latest_apk_version_code` matches the initial seeded row (`1`). For subsequent binary releases (`v1.0.1`, `v1.1.0`, etc.), `latest_apk_version_code` **must strictly exceed** the currently persisted `latest_apk_version_code` in `app_release_config`.
+> **Note on seeded `versionCode` (`1`) and strict monotonicity:** `supabase/seed.sql` seeds `app_release_config` (`id = 1`) with `latest_apk_version_code = 1`, a placeholder `latest_apk_url` (`.../treasurer-v1.0.0.apk`), and a placeholder `latest_apk_sha256` (`000...000`). Both `/admin/config/release` (`hasReleaseBinaryOrNameChanged` / `validateReleaseField`) and the `admin_update_release_config` Postgres RPC require `latest_apk_version_code` to **strictly exceed** the currently persisted value (`> 1`) whenever `latest_apk_url`, `latest_apk_sha256`, or `latest_apk_version_name` changes — with no exemption for replacing the seeded placeholder values.
+>
+> - **Standard `/admin/config/release` workflow:** Build the signed `v1.0.0` APK with `android.versionCode >= 2` (e.g., `2`) and register `latest_apk_version_code: 2` in `/admin/config/release`. Every subsequent binary release (`v1.0.1`, `v1.1.0`, etc.) must likewise increment `latest_apk_version_code` strictly above the persisted value.
+> - **If `versionCode = 1` is required for `v1.0.0`:** Perform an explicit out-of-band SQL update on the seeded placeholder `app_release_config` (`id = 1`) row in Postgres to replace the placeholder `latest_apk_url` and `latest_apk_sha256` while keeping `latest_apk_version_code = 1`, then use `/admin/config/release` for subsequent releases (`versionCode >= 2`).
 
 ## 4. Publish Release Assets to `akkolluru/Building-Management`
 
@@ -87,13 +90,13 @@ curl -fsSLI "https://github.com/akkolluru/Building-Management/releases/download/
 
 1. Sign in to the deployed web app as an active **Admin** user and open `/admin/config/release`.
 2. Populate the form fields using the exact values from `dist/release/release-metadata.json`:
-   - **Latest APK Version Code:** `latest_apk_version_code` (e.g. `1`)
+   - **Latest APK Version Code:** `latest_apk_version_code` (e.g. `2` when updating past the seeded `versionCode = 1` placeholder row; must strictly exceed the currently persisted `latest_apk_version_code`)
    - **Latest APK Version Name:** `latest_apk_version_name` (e.g. `1.0.0`)
    - **Latest APK Download URL:** `latest_apk_url`
    - **APK SHA-256 Checksum:** `latest_apk_sha256`
    - **Release Notes:** `release_notes`
    - **Audit Reason:** Short reason describing the release (required by `admin_update_release_config` RPC)
-3. Submit the form and confirm the success banner (`Release config updated:`) appears without validation errors.
+3. Submit the form and confirm the success banner (`Release config updated:`) appears without validation errors. (Submitting `versionCode = 1` while changing the seeded placeholder URL or SHA-256 is intentionally rejected by both client validation and `admin_update_release_config`.)
 
 ## 6. Verify Live `/api/app-version`
 
@@ -113,10 +116,10 @@ node scripts/release/package-github-release.mjs \
 Validate the end-to-end client update loop on an Android device or emulator:
 
 1. **Confirm no update prompt on current version:**
-   - Install the `v1.0.0` APK (`versionCode = 1`) on the Android device.
-   - Launch the app; `checkForApkUpdate()` queries `GET <apiBaseUrl>/api/app-version` and sees `versionCode (1) === currentVersionCode (1)` -> `available: false` -> `UpdateBanner` does not render.
+   - Install the published `v1.0.0` APK (matching the registered `latest_apk_version_code`, e.g. `versionCode = 2`) on the Android device.
+   - Launch the app; `checkForApkUpdate()` queries `GET <apiBaseUrl>/api/app-version` and sees `versionCode (2) === currentVersionCode (2)` -> `available: false` -> `UpdateBanner` does not render.
 2. **Confirm update prompt & browser handoff from an older build:**
-   - Install a test build whose `currentVersionCode` is strictly lower than the published `latest_apk_version_code` (for example, `versionCode = 1` when `/api/app-version` serves `latest_apk_version_code = 2`, or a local staging build).
+   - Install a test build whose `currentVersionCode` is strictly lower than the published `latest_apk_version_code` (for example, `versionCode = 1` when `/api/app-version` serves `latest_apk_version_code = 2`).
    - Launch the app and verify `UpdateBanner` renders at the top of the screen with:
      - Title: `Update available: v<versionName>`
      - Release notes text (when non-empty)
