@@ -66,11 +66,7 @@ export interface ParseDraftEntriesRepositoryPort {
 }
 
 export type ParsePipelineErrorCode =
-  | ParseEntryApiErrorCode
-  | 'INVALID_INPUT'
-  | 'FILE_TOO_LARGE'
-  | 'UPLOAD_FAILED'
-  | 'UNKNOWN_ERROR';
+  ParseEntryApiErrorCode | 'INVALID_INPUT' | 'FILE_TOO_LARGE' | 'UPLOAD_FAILED' | 'UNKNOWN_ERROR';
 
 export interface RunParseDraftPipelineParams {
   readonly draft: PendingDraftRecord;

@@ -73,10 +73,7 @@ const MIN_BAR_HEIGHT_DP = 6;
 const MAX_BAR_HEIGHT_DP = 42;
 const MIC_BUTTON_MIN_SIZE_DP = 128;
 
-export function resolveMicButtonLabel(
-  state: VoiceRecorderState,
-  isSavingVoice = false,
-): string {
+export function resolveMicButtonLabel(state: VoiceRecorderState, isSavingVoice = false): string {
   if (isSavingVoice || state === 'stopping') {
     return 'Saving Recording…';
   }
@@ -98,9 +95,7 @@ export function formatTextCharacterCounter(text: string): string {
 }
 
 export function resolveAudioBarHeight(normalizedLevel: number): number {
-  const clamped = Number.isFinite(normalizedLevel)
-    ? Math.max(0, Math.min(1, normalizedLevel))
-    : 0;
+  const clamped = Number.isFinite(normalizedLevel) ? Math.max(0, Math.min(1, normalizedLevel)) : 0;
   return Math.round(MIN_BAR_HEIGHT_DP + clamped * (MAX_BAR_HEIGHT_DP - MIN_BAR_HEIGHT_DP));
 }
 
@@ -200,11 +195,7 @@ export function TreasurerCaptureHomeView({
   const trimmedLength = textInput.trim().length;
   const isOverTextLimit = textInput.length > MAX_TEXT_INPUT_CHARS;
   const canSubmitText =
-    !isSavingText &&
-    !isRecording &&
-    !isTransitioning &&
-    trimmedLength > 0 &&
-    !isOverTextLimit;
+    !isSavingText && !isRecording && !isTransitioning && trimmedLength > 0 && !isOverTextLimit;
 
   const displayedVoiceError = voiceErrorMessage ?? recordingSnapshot.errorMessage;
   const micButtonLabel = resolveMicButtonLabel(recordingSnapshot.state, isSavingVoice);
@@ -250,11 +241,7 @@ export function TreasurerCaptureHomeView({
       ) : null}
 
       {typeof statusMessage === 'string' && statusMessage.trim().length > 0 ? (
-        <View
-          accessibilityRole="alert"
-          style={styles.statusBanner}
-          testID="capture-status-banner"
-        >
+        <View accessibilityRole="alert" style={styles.statusBanner} testID="capture-status-banner">
           <Text style={styles.statusBannerText}>{statusMessage}</Text>
         </View>
       ) : null}
@@ -265,11 +252,7 @@ export function TreasurerCaptureHomeView({
         testID="voice-capture-card"
       >
         {typeof displayedVoiceError === 'string' && displayedVoiceError.trim().length > 0 ? (
-          <View
-            accessibilityRole="alert"
-            style={styles.errorBanner}
-            testID="voice-capture-error"
-          >
+          <View accessibilityRole="alert" style={styles.errorBanner} testID="voice-capture-error">
             <Text style={styles.errorText}>{displayedVoiceError}</Text>
           </View>
         ) : null}
@@ -304,7 +287,9 @@ export function TreasurerCaptureHomeView({
             style={({ pressed }) => [
               styles.micButton,
               isRecording ? styles.micButtonRecording : styles.micButtonIdle,
-              pressed && !isTransitioning && (isRecording ? styles.micButtonRecordingPressed : styles.micButtonIdlePressed),
+              pressed &&
+                !isTransitioning &&
+                (isRecording ? styles.micButtonRecordingPressed : styles.micButtonIdlePressed),
               isTransitioning && styles.micButtonDisabled,
             ]}
           >
@@ -336,11 +321,7 @@ export function TreasurerCaptureHomeView({
         testID="text-capture-card"
       >
         {typeof textErrorMessage === 'string' && textErrorMessage.trim().length > 0 ? (
-          <View
-            accessibilityRole="alert"
-            style={styles.errorBanner}
-            testID="text-capture-error"
-          >
+          <View accessibilityRole="alert" style={styles.errorBanner} testID="text-capture-error">
             <Text style={styles.errorText}>{textErrorMessage}</Text>
           </View>
         ) : null}
@@ -472,7 +453,15 @@ export function TreasurerCaptureHome({
         }
       }
     },
-    [audioCopier, fileStore, generateUuid, onVoiceDraftCaptured, referenceDateIst, repository, userId],
+    [
+      audioCopier,
+      fileStore,
+      generateUuid,
+      onVoiceDraftCaptured,
+      referenceDateIst,
+      repository,
+      userId,
+    ],
   );
 
   const handleStopOutcomeRef = useRef(handleStopOutcome);
@@ -501,9 +490,7 @@ export function TreasurerCaptureHome({
 
     const appStateSubscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
-        void controller
-          .handleInterruption()
-          .then((result) => handleStopOutcomeRef.current(result));
+        void controller.handleInterruption().then((result) => handleStopOutcomeRef.current(result));
       }
     });
 

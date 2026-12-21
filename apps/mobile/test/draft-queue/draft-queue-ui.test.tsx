@@ -298,9 +298,9 @@ describe('MOB-13 PendingDraftsQueueScreen & View', () => {
       onShareToAdmin: vi.fn(),
       onDiscardDraft: vi.fn(),
     });
-    expect(collectElementsByTestId(offlineTree, 'sync-pending-drafts-button')[0]?.props.disabled).toBe(
-      true,
-    );
+    expect(
+      collectElementsByTestId(offlineTree, 'sync-pending-drafts-button')[0]?.props.disabled,
+    ).toBe(true);
     expect(collectElementsByTestId(offlineTree, 'queue-offline-cue')).toHaveLength(1);
 
     const syncingTree = PendingDraftsQueueView({
@@ -324,15 +324,15 @@ describe('MOB-13 PendingDraftsQueueScreen & View', () => {
       onShareToAdmin: vi.fn(),
       onDiscardDraft: vi.fn(),
     });
-    expect(collectElementsByTestId(syncingTree, 'sync-pending-drafts-button')[0]?.props.disabled).toBe(
-      true,
-    );
+    expect(
+      collectElementsByTestId(syncingTree, 'sync-pending-drafts-button')[0]?.props.disabled,
+    ).toBe(true);
     expect(collectElementsByTestId(syncingTree, 'sync-pending-drafts-button')[0]?.props.label).toBe(
       'Syncing 1 of 3...',
     );
-    expect(collectTextContent(collectElementsByTestId(syncingTree, 'sync-progress-indicator'))).toContain(
-      'Syncing 1 of 3...',
-    );
+    expect(
+      collectTextContent(collectElementsByTestId(syncingTree, 'sync-progress-indicator')),
+    ).toContain('Syncing 1 of 3...');
   });
 
   it('renders >24h amber banner and >7-day closed-month guided card with Share-to-Admin & Discard for Treasurer, while Admin stays unrestricted', async () => {

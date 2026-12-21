@@ -1,7 +1,4 @@
-import {
-  STORAGE_OBJECT_NOT_FOUND,
-  type ParseEntryResponseDto,
-} from '@repo/shared';
+import { STORAGE_OBJECT_NOT_FOUND, type ParseEntryResponseDto } from '@repo/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PARSE_ENTRY_TIMEOUT_MS,
@@ -53,9 +50,7 @@ function makeVoiceDraft(overrides: Partial<PendingDraftRecord> = {}): PendingDra
   };
 }
 
-function makeParseResponse(
-  overrides: Partial<ParseEntryResponseDto> = {},
-): ParseEntryResponseDto {
+function makeParseResponse(overrides: Partial<ParseEntryResponseDto> = {}): ParseEntryResponseDto {
   return {
     ai_parse_log_id: PARSE_LOG_ID,
     transcript: 'Flat 101 paid 3500 cash and paid plumber 600 UPI',
@@ -101,9 +96,7 @@ function makeMockResponse(
   body: unknown,
   headers: Record<string, string> = {},
 ): FetchResponseLike {
-  const lowered = Object.fromEntries(
-    Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]),
-  );
+  const lowered = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
   return {
     ok: status >= 200 && status < 300,
     status,

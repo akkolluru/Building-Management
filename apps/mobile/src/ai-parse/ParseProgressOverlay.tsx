@@ -74,7 +74,8 @@ export function formatParseErrorBanner(params: {
   if (params.errorCode === 'NETWORK_ERROR') {
     return {
       title: 'Unable to reach the server',
-      message: 'Please check your internet connection and try again, or enter the details manually.',
+      message:
+        'Please check your internet connection and try again, or enter the details manually.',
       reassurance,
     };
   }

@@ -17,8 +17,7 @@ import {
 } from '../../src/voice/draft-capture.js';
 
 const USER_ID = 'treasurer-101';
-const UUID_V4_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 async function createStorageFixture() {
   const executor = new InMemorySqliteExecutor();

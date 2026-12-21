@@ -76,8 +76,7 @@ export interface MultiEntryPreviewScreenProps {
   openDuesError?: string | null | undefined;
   onRequestOpenDues?: ((flatId: string) => void) | undefined;
   onCheckNearDuplicate?:
-    | ((candidate: NearDuplicateCandidate) => Promise<NearDuplicateGuardrailResult>)
-    | undefined;
+    ((candidate: NearDuplicateCandidate) => Promise<NearDuplicateGuardrailResult>) | undefined;
   renderReceiptSection?: ((context: ReceiptSlotContext) => ReactNode) | undefined;
   receiptStoragePath?: string | null | undefined;
   allowSingleEntrySkip?: boolean | undefined;
@@ -358,10 +357,7 @@ export function MultiEntryPreviewScreen({
 
   if (loadState.loading) {
     return (
-      <View
-        style={styles.centerContainer}
-        {...(testID !== undefined ? { testID } : {})}
-      >
+      <View style={styles.centerContainer} {...(testID !== undefined ? { testID } : {})}>
         <ActivityIndicator size="large" color={COLORS.primary} />
         <Text style={styles.loadingText}>Loading AI preview…</Text>
       </View>
@@ -370,10 +366,7 @@ export function MultiEntryPreviewScreen({
 
   if (loadState.error !== null || session === null) {
     return (
-      <View
-        style={styles.centerContainer}
-        {...(testID !== undefined ? { testID } : {})}
-      >
+      <View style={styles.centerContainer} {...(testID !== undefined ? { testID } : {})}>
         <EmptyState
           title="Could not open preview"
           description={loadState.error ?? 'Draft is no longer available.'}
@@ -400,9 +393,7 @@ export function MultiEntryPreviewScreen({
             Confirmed: {String(session.confirmedCount)} of {String(session.totalCount)}
           </Text>
           {session.skippedCount > 0 ? (
-            <Text style={styles.summarySubtext}>
-              Skipped: {String(session.skippedCount)}
-            </Text>
+            <Text style={styles.summarySubtext}>Skipped: {String(session.skippedCount)}</Text>
           ) : null}
           <SeniorButton
             label="Done"
@@ -429,7 +420,11 @@ export function MultiEntryPreviewScreen({
     >
       {/* 1. Multi-Entry Stepper Header */}
       <View style={styles.header} testID="ai-preview-header">
-        <Text accessibilityRole="header" style={styles.headerTitle} testID="ai-preview-header-title">
+        <Text
+          accessibilityRole="header"
+          style={styles.headerTitle}
+          testID="ai-preview-header-title"
+        >
           {headerTitle}
         </Text>
         <View style={styles.badgeRow}>
@@ -523,10 +518,7 @@ export function MultiEntryPreviewScreen({
                 }));
               }}
               testID="ai-preview-review-ack-checkbox"
-              style={[
-                styles.ackButton,
-                hasReviewedActiveEntry && styles.ackButtonChecked,
-              ]}
+              style={[styles.ackButton, hasReviewedActiveEntry && styles.ackButtonChecked]}
             >
               <Text
                 style={[

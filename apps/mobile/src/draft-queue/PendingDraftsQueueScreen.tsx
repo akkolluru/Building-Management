@@ -57,9 +57,7 @@ const IST_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat('en-GB', {
 /**
  * Filters out `confirmed` drafts so only active queue items are displayed.
  */
-export function filterActiveDraftQueueItems(
-  items: readonly DraftQueueItem[],
-): DraftQueueItem[] {
+export function filterActiveDraftQueueItems(items: readonly DraftQueueItem[]): DraftQueueItem[] {
   return items.filter((item) => item.draft.status !== 'confirmed');
 }
 
@@ -136,9 +134,7 @@ export function getDraftPreviewText(
   if (rawText && rawText.length > 0) {
     return rawText;
   }
-  return draft.input_mode === 'voice'
-    ? 'Voice recording saved offline'
-    : 'Text note saved offline';
+  return draft.input_mode === 'voice' ? 'Voice recording saved offline' : 'Text note saved offline';
 }
 
 /**
@@ -202,16 +198,14 @@ export function PendingDraftsQueueView({
   testID = 'pending-drafts-queue-screen',
 }: PendingDraftsQueueViewProps) {
   const activeItems = filterActiveDraftQueueItems(items);
-  const syncableCount = activeItems.filter((item) => isSyncableDraftStatus(item.draft.status)).length;
+  const syncableCount = activeItems.filter((item) =>
+    isSyncableDraftStatus(item.draft.status),
+  ).length;
   const syncDisabled = !isOnline || isSyncing || syncableCount === 0;
   const syncCtaLabel = formatSyncCtaLabel(isSyncing, syncProgress);
 
   return (
-    <ScrollView
-      testID={testID}
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-    >
+    <ScrollView testID={testID} style={styles.screen} contentContainerStyle={styles.content}>
       <View style={styles.headerBlock}>
         <Text style={styles.heading}>Pending Drafts</Text>
         <Text style={styles.subheading}>

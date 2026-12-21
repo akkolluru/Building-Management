@@ -7,7 +7,7 @@ import {
   getTodayIst,
 } from '@repo/shared';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import {
   type ParseOverlayStatus,
   type ParsePipelineErrorCode,
@@ -21,6 +21,7 @@ import {
   MultiEntryPreviewScreen,
   type PreviewTransactionSavedEvent,
   type SupabaseAiPreviewRpcClient,
+  type TransactionCreatorPort,
 } from '../ai-preview/index.js';
 import type { CachedUserProfile, PendingDraftRecord } from '../contracts/index.js';
 import {
@@ -40,7 +41,14 @@ import {
   type TransactionRepository,
   TreasurerManualEntryScreen,
 } from '../transactions/index.js';
-import { COLORS, SeniorButton, SPACING } from '../ui/index.js';
+import {
+  COLORS,
+  LINE_HEIGHTS,
+  SeniorButton,
+  SeniorCard,
+  SPACING,
+  TYPOGRAPHY,
+} from '../ui/index.js';
 import {
   type AudioFileCopierPort,
   type AudioRecorderPort,
@@ -62,6 +70,7 @@ export interface TreasurerRecordFlowScreenProps {
   audioPlayer?: AudioPlayerPort | undefined;
   voiceStorage: SupabaseVoiceStoragePort;
   previewRpcClient: SupabaseAiPreviewRpcClient;
+  previewTransactionCreator?: TransactionCreatorPort | undefined;
   transactionRepository: TransactionRepository;
   initialMode?: TreasurerRecordViewMode | undefined;
   initialManualValues?: TransactionEditorInitialValues | undefined;
@@ -98,6 +107,7 @@ export function TreasurerRecordFlowScreen({
   audioPlayer,
   voiceStorage,
   previewRpcClient,
+  previewTransactionCreator,
   transactionRepository,
   initialMode = 'home',
   initialManualValues,
@@ -116,9 +126,15 @@ export function TreasurerRecordFlowScreen({
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [flats, setFlats] = useState<FlatRow[]>([]);
   const [appSettings, setAppSettings] = useState<AppSettingsRow | null>(null);
+  const [isLoadingReferenceData, setIsLoadingReferenceData] = useState(false);
+  const [referenceDataError, setReferenceDataError] = useState<string | null>(null);
   const [openDuesByFlatId, setOpenDuesByFlatId] = useState<Record<string, FlatOpenDueDto[]>>({});
   const [openDuesLoadingFlatId, setOpenDuesLoadingFlatId] = useState<string | null>(null);
   const [openDuesError, setOpenDuesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -140,6 +156,8 @@ export function TreasurerRecordFlowScreen({
   }, [draftsRepo, profile.user_id]);
 
   const loadReferenceData = useCallback(async () => {
+    setIsLoadingReferenceData(true);
+    setReferenceDataError(null);
     try {
       const refData = await transactionRepository.fetchReferenceData(profile.user_id);
       if (mountedRef.current) {
@@ -147,8 +165,18 @@ export function TreasurerRecordFlowScreen({
         setFlats(refData.flats);
         setAppSettings(refData.appSettings);
       }
-    } catch {
-      // Cached/online reference data will be retried when preview opens
+    } catch (error: unknown) {
+      if (mountedRef.current) {
+        setReferenceDataError(
+          error instanceof Error && error.message.trim().length > 0
+            ? error.message
+            : 'Unable to load building settings for preview.',
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsLoadingReferenceData(false);
+      }
     }
   }, [profile.user_id, transactionRepository]);
 
@@ -224,15 +252,7 @@ export function TreasurerRecordFlowScreen({
         retryAfterSeconds: result.retryAfterSeconds ?? null,
       });
     },
-    [
-      accessToken,
-      apiBaseUrl,
-      draftsRepo,
-      isOnline,
-      profile.user_id,
-      refreshDrafts,
-      voiceStorage,
-    ],
+    [accessToken, apiBaseUrl, draftsRepo, isOnline, profile.user_id, refreshDrafts, voiceStorage],
   );
 
   const handleDraftCaptured = useCallback(
@@ -273,15 +293,7 @@ export function TreasurerRecordFlowScreen({
       }
       return { status: 'failed', errorMessage: outcome.errorMessage };
     },
-    [
-      accessToken,
-      apiBaseUrl,
-      draftsRepo,
-      isOnline,
-      profile.user_id,
-      refreshDrafts,
-      voiceStorage,
-    ],
+    [accessToken, apiBaseUrl, draftsRepo, isOnline, profile.user_id, refreshDrafts, voiceStorage],
   );
 
   const handleDiscardQueueDraft = useCallback(
@@ -310,9 +322,7 @@ export function TreasurerRecordFlowScreen({
         })
         .catch((err: unknown) => {
           if (mountedRef.current) {
-            setOpenDuesError(
-              err instanceof Error ? err.message : 'Unable to load flat open dues.',
-            );
+            setOpenDuesError(err instanceof Error ? err.message : 'Unable to load flat open dues.');
           }
         })
         .finally(() => {
@@ -369,7 +379,52 @@ export function TreasurerRecordFlowScreen({
     );
   }
 
-  if (mode === 'preview' && activePreviewDraftId !== null && appSettings !== null) {
+  if (mode === 'preview' && activePreviewDraftId !== null) {
+    if (appSettings === null) {
+      return (
+        <View style={styles.container} testID={testID ?? 'record-flow-preview-loading'}>
+          <View style={styles.topNavBar}>
+            <SeniorButton
+              label="Back to Record Home"
+              variant="ghost"
+              onPress={() => {
+                setActivePreviewDraftId(null);
+                setMode('home');
+                void refreshDrafts();
+              }}
+              testID="record-flow-back-from-preview-loading"
+            />
+          </View>
+          <View style={styles.centeredFallback}>
+            <SeniorCard
+              title={isLoadingReferenceData ? 'Loading Preview…' : 'Settings Required'}
+              tone={referenceDataError !== null ? 'warning' : 'default'}
+            >
+              {isLoadingReferenceData ? (
+                <ActivityIndicator size="large" color={COLORS.primary} />
+              ) : (
+                <Text style={styles.fallbackText}>
+                  {referenceDataError ??
+                    'Building settings are still loading. Tap Retry to open this draft.'}
+                </Text>
+              )}
+              {!isLoadingReferenceData ? (
+                <SeniorButton
+                  label="Retry Loading Settings"
+                  variant="primary"
+                  fullWidth
+                  onPress={() => {
+                    void loadReferenceData();
+                  }}
+                  testID="record-flow-retry-reference-data"
+                />
+              ) : null}
+            </SeniorCard>
+          </View>
+        </View>
+      );
+    }
+
     return (
       <View style={styles.container} testID={testID ?? 'record-flow-preview'}>
         <View style={styles.topNavBar}>
@@ -377,6 +432,7 @@ export function TreasurerRecordFlowScreen({
             label="Back to Record Home"
             variant="ghost"
             onPress={() => {
+              setActivePreviewDraftId(null);
               setMode('home');
               void refreshDrafts();
             }}
@@ -393,7 +449,7 @@ export function TreasurerRecordFlowScreen({
           isOnline={isOnline}
           draftsRepo={draftsRepo}
           entriesRepo={draftsRepo}
-          transactionRepo={transactionRepository}
+          transactionRepo={previewTransactionCreator ?? transactionRepository}
           rpcClient={previewRpcClient}
           fileSystemPort={fileSystem}
           audioPlayer={audioPlayer}
@@ -514,5 +570,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     paddingTop: SPACING.sm,
     alignItems: 'flex-start',
+  },
+  centeredFallback: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: SPACING.lg,
+  },
+  fallbackText: {
+    fontSize: TYPOGRAPHY.body,
+    lineHeight: LINE_HEIGHTS.body,
+    color: COLORS.textPrimary,
   },
 });

@@ -8,7 +8,7 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js';
 import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -69,6 +69,7 @@ import {
   type SupabaseTransactionClient,
   type SupabaseUndoFlagClient,
   type SupabaseVoiceStoragePort,
+  type TransactionCreatorPort,
   type TransactionEditorInitialValues,
   type TransactionEditorSubmitPayload,
   TransactionRepository,
@@ -437,6 +438,53 @@ function AuthenticatedShell({ config, services, role, isOnline }: AuthenticatedS
     [draftReceipt, profile, services.receiptStorage, services.transactionRepository],
   );
 
+  const previewTransactionCreator = useMemo<TransactionCreatorPort>(
+    () => ({
+      createTransaction: async (input) => {
+        if (profile === null) {
+          throw new Error('User profile is unavailable.');
+        }
+
+        if (draftReceipt === null) {
+          return services.transactionRepository.createTransaction(input);
+        }
+
+        const outcome = await executeWithReceiptSelfHeal({
+          initialUploadedPath: draftReceipt.uploadedStoragePath,
+          localFileUri: draftReceipt.uri,
+          uploadFresh: async (localUri) => {
+            const uploaded = await uploadReceiptPhoto({
+              storage: services.receiptStorage,
+              userId: profile.user_id,
+              localFileUri: localUri,
+            });
+            return uploaded.storagePath;
+          },
+          persistUploadedPath: (storagePath) => {
+            setDraftReceipt((prev) =>
+              prev !== null ? { ...prev, uploadedStoragePath: storagePath } : null,
+            );
+          },
+          clearUploadedPath: () => {
+            setDraftReceipt((prev) =>
+              prev !== null ? { ...prev, uploadedStoragePath: null } : null,
+            );
+          },
+          submitWithPath: async (receiptStoragePath) =>
+            services.transactionRepository.createTransaction({
+              ...input,
+              fields: {
+                ...input.fields,
+                receipt_storage_path: receiptStoragePath,
+              },
+            }),
+        });
+        return outcome.result;
+      },
+    }),
+    [draftReceipt, profile, services.receiptStorage, services.transactionRepository],
+  );
+
   const handleTransactionSaved = useCallback((event: SavedTransactionEvent) => {
     setDraftReceipt(null);
     setReceiptPickerError(null);
@@ -575,6 +623,7 @@ function AuthenticatedShell({ config, services, role, isOnline }: AuthenticatedS
             audioPlayer={services.audioPlayer}
             voiceStorage={services.voiceStorage}
             previewRpcClient={services.previewRpcClient}
+            previewTransactionCreator={previewTransactionCreator}
             transactionRepository={services.transactionRepository}
             initialMode={recordInitialMode}
             initialManualValues={prefillValues}
@@ -636,8 +685,10 @@ function AuthenticatedShell({ config, services, role, isOnline }: AuthenticatedS
         role={role}
         activeTab={effectiveTab}
         onSelectTab={(tab) => {
-          if (tab === 'record') {
+          if (tab === 'record' && recordInitialMode !== 'home') {
             setRecordInitialMode('home');
+            setPrefillValues(undefined);
+            setRecordFormKey((prev) => prev + 1);
           }
           setActiveTab(tab);
         }}

@@ -114,9 +114,7 @@ describe('InlineAudioReplayBar component contract', () => {
 
 describe('ExpoAudioPlayerPort async load/release race safety', () => {
   it('aborts stale load() if release() is called while dynamic import is in flight', async () => {
-    let resolveImport!: (mod: {
-      createAudioPlayer: ReturnType<typeof vi.fn>;
-    }) => void;
+    let resolveImport!: (mod: { createAudioPlayer: ReturnType<typeof vi.fn> }) => void;
     const deferredImport = new Promise<{
       createAudioPlayer: ReturnType<typeof vi.fn>;
     }>((resolve) => {

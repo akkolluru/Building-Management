@@ -119,7 +119,8 @@ describe('MOB-10 TreasurerCaptureHomeView UI & senior accessibility', () => {
     const resolvedStyles = (styleFn?.({ pressed: false }) ?? []).filter(
       (s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'),
     );
-    const micMinHeight = resolvedStyles.find((s) => typeof s.minHeight === 'number')?.minHeight as number;
+    const micMinHeight = resolvedStyles.find((s) => typeof s.minHeight === 'number')
+      ?.minHeight as number;
     expect(micMinHeight).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_DP);
 
     // Timer & audio bars
@@ -281,9 +282,7 @@ describe('MOB-10 TreasurerCaptureHome controller & offline persistence integrati
     expect(interruptedOutcome.kind).toBe('saved');
     if (interruptedOutcome.kind === 'saved') {
       expect(interruptedOutcome.draft.status).toBe('captured_offline');
-      expect(interruptedOutcome.draft.local_audio_uri).toContain(
-        '/pending_drafts/treasurer-1/',
-      );
+      expect(interruptedOutcome.draft.local_audio_uri).toContain('/pending_drafts/treasurer-1/');
       expect(await fs.existsAsync(interruptedOutcome.draft.local_audio_uri!)).toBe(true);
     }
 
@@ -359,9 +358,7 @@ describe('MOB-10 TreasurerCaptureHome controller & offline persistence integrati
         }
         const setState = (next: T | ((prev: T) => T)) => {
           states[idx] =
-            typeof next === 'function'
-              ? (next as (prev: T) => T)(states[idx] as T)
-              : next;
+            typeof next === 'function' ? (next as (prev: T) => T)(states[idx] as T) : next;
         };
         return [states[idx] as T, setState];
       },

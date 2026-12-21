@@ -1,9 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import {
-  ParseProgressOverlay,
-  formatParseErrorBanner,
-} from '../../src/ai-parse/index.js';
+import { ParseProgressOverlay, formatParseErrorBanner } from '../../src/ai-parse/index.js';
 
 function collectElements(node: unknown, out: React.ReactElement[] = []): React.ReactElement[] {
   if (node === null || node === undefined || typeof node !== 'object') {

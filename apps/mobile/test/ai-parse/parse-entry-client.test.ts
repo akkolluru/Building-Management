@@ -53,9 +53,7 @@ function makeMockResponse(
   body: unknown,
   headers: Record<string, string> = {},
 ): FetchResponseLike {
-  const lowered = Object.fromEntries(
-    Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]),
-  );
+  const lowered = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
   return {
     ok: status >= 200 && status < 300,
     status,
@@ -133,11 +131,7 @@ describe('parse-entry-client', () => {
 
   it('maps HTTP 429 to RATE_LIMITED and preserves Retry-After seconds', async () => {
     const fetchPort = vi.fn<FetchPort>(async () =>
-      makeMockResponse(
-        429,
-        { error: { message: 'Slow down' } },
-        { 'Retry-After': '45' },
-      ),
+      makeMockResponse(429, { error: { message: 'Slow down' } }, { 'Retry-After': '45' }),
     );
 
     await expect(

@@ -161,9 +161,7 @@ export function assertSupportedAudioOptions(options: RecordingOptions): Recordin
       continue;
     }
     if (
-      FORBIDDEN_AUDIO_EXTENSIONS.includes(
-        candidate as (typeof FORBIDDEN_AUDIO_EXTENSIONS)[number],
-      )
+      FORBIDDEN_AUDIO_EXTENSIONS.includes(candidate as (typeof FORBIDDEN_AUDIO_EXTENSIONS)[number])
     ) {
       throw new VoiceRecordingError(
         'FORBIDDEN_AUDIO_FORMAT',
@@ -403,9 +401,10 @@ export class ExpoAudioRecorderPort implements AudioRecorderPort {
       const validUri = assertSupportedAudioUri(rawUri);
       const FileSystem = await import('expo-file-system');
       const outputFile = new FileSystem.File(validUri);
-      const fileSize = outputFile.exists && outputFile.size > 0
-        ? outputFile.size
-        : Math.max(statusAfterStop.fileSize, statusBeforeStop.fileSize);
+      const fileSize =
+        outputFile.exists && outputFile.size > 0
+          ? outputFile.size
+          : Math.max(statusAfterStop.fileSize, statusBeforeStop.fileSize);
 
       const reportedDurationMs = Math.max(
         this.lastObservedDurationMs,
@@ -561,8 +560,7 @@ export class InMemoryAudioRecorderPort implements AudioRecorderPort {
 
   constructor(config: InMemoryRecorderConfig = {}) {
     this.permissionGranted = config.permissionGranted ?? true;
-    this.defaultOutputUri =
-      config.defaultOutputUri ?? 'file:///app-sandbox/tmp/recording-001.m4a';
+    this.defaultOutputUri = config.defaultOutputUri ?? 'file:///app-sandbox/tmp/recording-001.m4a';
     this.defaultStopDurationMs = config.defaultStopDurationMs ?? 3_500;
     this.defaultStopSizeBytes = config.defaultStopSizeBytes ?? 21_000;
     this.currentOutputUri = this.defaultOutputUri;
@@ -670,7 +668,11 @@ export interface VoiceRecordingSnapshot {
 
 export type VoiceStartResult =
   | { readonly started: true }
-  | { readonly started: false; readonly reason: 'permission_denied' | 'already_active' | 'error'; readonly errorMessage?: string | undefined };
+  | {
+      readonly started: false;
+      readonly reason: 'permission_denied' | 'already_active' | 'error';
+      readonly errorMessage?: string | undefined;
+    };
 
 export type VoiceStopResult =
   | {

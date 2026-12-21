@@ -107,8 +107,18 @@ describe('MOB-10 VoiceRecordingController state machine', () => {
     expect(controller.getSnapshot().isRecording).toBe(true);
     expect(port.lastOptions).toEqual(CANONICAL_M4A_RECORDING_OPTIONS);
 
-    port.simulateStatus({ isRecording: true, durationMs: 1_500, meteringDb: -30, fileSizeBytes: 9_000 });
-    port.simulateStatus({ isRecording: true, durationMs: 4_200, meteringDb: 0, fileSizeBytes: 25_200 });
+    port.simulateStatus({
+      isRecording: true,
+      durationMs: 1_500,
+      meteringDb: -30,
+      fileSizeBytes: 9_000,
+    });
+    port.simulateStatus({
+      isRecording: true,
+      durationMs: 4_200,
+      meteringDb: 0,
+      fileSizeBytes: 25_200,
+    });
 
     const midSnapshot = controller.getSnapshot();
     expect(midSnapshot.elapsedMs).toBe(4_200);
@@ -307,7 +317,12 @@ describe('MOB-10 VoiceRecordingController state machine', () => {
     await controller.start();
     // Simulate polling updates near 60s, followed by native forDuration isFinished resetting durationMs to 0
     port.simulateStatus({ isRecording: true, durationMs: 59_500, fileSizeBytes: 355_000 });
-    port.simulateStatus({ isRecording: false, durationMs: 0, isFinished: true, fileSizeBytes: 360_000 });
+    port.simulateStatus({
+      isRecording: false,
+      durationMs: 0,
+      isFinished: true,
+      fileSizeBytes: 360_000,
+    });
 
     await vi.runAllTimersAsync();
 
@@ -349,12 +364,20 @@ describe('MOB-10 VoiceRecordingController state machine', () => {
   });
 
   it('returns noop on concurrent handleInterruption() while stop() is already in flight (no double outcome)', async () => {
-    let resolveStop!: (value: { uri: string; durationMs: number; sizeBytes: number; mimeType: string }) => void;
-    const deferredStop = new Promise<{ uri: string; durationMs: number; sizeBytes: number; mimeType: string }>(
-      (resolve) => {
-        resolveStop = resolve;
-      },
-    );
+    let resolveStop!: (value: {
+      uri: string;
+      durationMs: number;
+      sizeBytes: number;
+      mimeType: string;
+    }) => void;
+    const deferredStop = new Promise<{
+      uri: string;
+      durationMs: number;
+      sizeBytes: number;
+      mimeType: string;
+    }>((resolve) => {
+      resolveStop = resolve;
+    });
 
     const port: AudioRecorderPort = {
       requestPermissions: async () => true,

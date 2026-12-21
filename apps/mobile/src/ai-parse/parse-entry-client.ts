@@ -27,11 +27,7 @@ export class ParseEntryApiError extends Error {
   readonly status: number | undefined;
   readonly retryAfterSeconds: number | null;
 
-  constructor(
-    code: ParseEntryApiErrorCode,
-    message: string,
-    options?: ParseEntryApiErrorOptions,
-  ) {
+  constructor(code: ParseEntryApiErrorCode, message: string, options?: ParseEntryApiErrorOptions) {
     super(message, options);
     this.name = 'ParseEntryApiError';
     this.code = code;
@@ -223,11 +219,9 @@ export async function callParseEntryApi(
     });
   } catch (err: unknown) {
     if (timedOut || isAbortError(err)) {
-      throw new ParseEntryApiError(
-        'TIMEOUT',
-        `AI parse request timed out after ${timeoutMs}ms.`,
-        { cause: err },
-      );
+      throw new ParseEntryApiError('TIMEOUT', `AI parse request timed out after ${timeoutMs}ms.`, {
+        cause: err,
+      });
     }
     const reason = err instanceof Error ? err.message : String(err);
     throw new ParseEntryApiError('NETWORK_ERROR', `Network request failed: ${reason}`, {
@@ -286,10 +280,14 @@ export async function callParseEntryApi(
   try {
     jsonBody = await response.json();
   } catch (err: unknown) {
-    throw new ParseEntryApiError('SERVER_ERROR', 'Failed to decode /api/parse-entry JSON response.', {
-      status: response.status,
-      cause: err,
-    });
+    throw new ParseEntryApiError(
+      'SERVER_ERROR',
+      'Failed to decode /api/parse-entry JSON response.',
+      {
+        status: response.status,
+        cause: err,
+      },
+    );
   }
 
   const parsedResponse = ParseEntryResponseSchema.safeParse(jsonBody);

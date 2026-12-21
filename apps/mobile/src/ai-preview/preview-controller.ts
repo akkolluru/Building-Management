@@ -361,11 +361,7 @@ export function buildConfirmedDiff(
     parsedEntry.transfer_direction,
     submittedPayload.fields.transfer_direction,
   );
-  recordIfChanged(
-    'payment_mode',
-    parsedEntry.payment_mode,
-    submittedPayload.fields.payment_mode,
-  );
+  recordIfChanged('payment_mode', parsedEntry.payment_mode, submittedPayload.fields.payment_mode);
 
   const parsedAmount = normalizeAmountString(parsedEntry.amount_inr);
   const confirmedAmount = normalizeAmountString(

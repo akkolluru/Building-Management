@@ -3,13 +3,9 @@ import type { PendingDraftRecord } from '../contracts/index.js';
 import type { DocumentFileStore, InMemoryFileSystemPort } from '../storage/file-store.js';
 import type { PendingDraftsRepository } from '../storage/repositories.js';
 import { assertNonEmptyString, assertValidUserId } from '../storage/validation.js';
-import {
-  MAX_CLIENT_AUDIO_BYTES,
-  assertSupportedAudioUri,
-} from './audio-recorder.js';
+import { MAX_CLIENT_AUDIO_BYTES, assertSupportedAudioUri } from './audio-recorder.js';
 
-const UUID_V4_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export type UuidGenerator = () => string;
 

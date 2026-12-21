@@ -82,7 +82,10 @@ function createNodeSqliteExecutor(): SqliteExecutor {
     async execAsync(source: string): Promise<void> {
       db.exec(source);
     },
-    async runAsync(source: string, params: readonly SqliteBindValue[] = []): Promise<SqliteRunResult> {
+    async runAsync(
+      source: string,
+      params: readonly SqliteBindValue[] = [],
+    ): Promise<SqliteRunResult> {
       const info = db.prepare(source).run(...toNodeSqliteParams(params));
       return {
         changes: Number(info.changes),
@@ -180,7 +183,9 @@ describe('MOB-13 sequential-sync', () => {
       stoppedReason: 'completed',
       errorMessage: null,
     });
-    expect(progressEvents.map((e) => `${e.phase}:${e.draftId}:${e.currentIndex}/${e.totalCount}`)).toEqual([
+    expect(
+      progressEvents.map((e) => `${e.phase}:${e.draftId}:${e.currentIndex}/${e.totalCount}`),
+    ).toEqual([
       'starting:d-1:1/4',
       'finished:d-1:1/4',
       'starting:d-2:2/4',

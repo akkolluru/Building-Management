@@ -110,7 +110,10 @@ export async function uploadVoiceDraftAudio(
     };
   }
 
-  if (typeof params.draft.local_audio_uri !== 'string' || params.draft.local_audio_uri.trim().length === 0) {
+  if (
+    typeof params.draft.local_audio_uri !== 'string' ||
+    params.draft.local_audio_uri.trim().length === 0
+  ) {
     throw new VoiceUploadError(
       'INVALID_INPUT',
       `Voice draft ${params.draft.id} has no local_audio_uri available to upload`,

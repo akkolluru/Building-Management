@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { COLORS, LINE_HEIGHTS, SeniorButton, SeniorCard, SPACING, TYPOGRAPHY } from '../ui/index.js';
+import {
+  COLORS,
+  LINE_HEIGHTS,
+  SeniorButton,
+  SeniorCard,
+  SPACING,
+  TYPOGRAPHY,
+} from '../ui/index.js';
 import {
   type AudioPlaybackStatus,
   type AudioPlayerPort,
@@ -151,9 +158,7 @@ export function InlineAudioReplayBar({
           onPress={() => {
             void handleTogglePlayPause();
           }}
-          accessibilityLabel={
-            status.isPlaying ? 'Pause voice recording' : 'Play voice recording'
-          }
+          accessibilityLabel={status.isPlaying ? 'Pause voice recording' : 'Play voice recording'}
           testID="ai-audio-play-pause-button"
         />
         {status.isPlaying || status.positionMs > 0 ? (
