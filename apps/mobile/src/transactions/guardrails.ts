@@ -103,8 +103,7 @@ export function getAllowedTransactionDateBounds(
   const maxDate = todayIst;
 
   if (role === 'admin') {
-    const minDate =
-      compareIsoDate(openingBalanceDate, maxDate) > 0 ? maxDate : openingBalanceDate;
+    const minDate = compareIsoDate(openingBalanceDate, maxDate) > 0 ? maxDate : openingBalanceDate;
     return {
       minDate,
       maxDate,
@@ -128,9 +127,7 @@ export function getAllowedTransactionDateBounds(
   };
 }
 
-export type DateGuardrailValidationResult =
-  | { ok: true }
-  | { ok: false; message: string };
+export type DateGuardrailValidationResult = { ok: true } | { ok: false; message: string };
 
 /**
  * Validates a transaction date against role-specific IST backdating bounds.
@@ -166,12 +163,14 @@ export function validateTransactionDateForRole(
     if (dayOfMonth <= TREASURER_GRACE_DAYS) {
       return {
         ok: false,
-        message: 'Treasurers can only record entries for the current month or previous month during days 1–7.',
+        message:
+          'Treasurers can only record entries for the current month or previous month during days 1–7.',
       };
     }
     return {
       ok: false,
-      message: 'After the 7th of the month, Treasurers can only record entries for the current month.',
+      message:
+        'After the 7th of the month, Treasurers can only record entries for the current month.',
     };
   }
 
@@ -322,7 +321,8 @@ export function formatAllocationSummary(
   allocations: readonly MaintenanceAllocationInput[],
 ): string {
   const parts = allocations.map(
-    (alloc) => `${formatYearMonthLabel(alloc.billing_month)} (${formatPaiseToInr(alloc.amount_paise)})`,
+    (alloc) =>
+      `${formatYearMonthLabel(alloc.billing_month)} (${formatPaiseToInr(alloc.amount_paise)})`,
   );
   return `Flat ${flatNumber} · ${parts.join(' + ')}`;
 }
@@ -425,9 +425,7 @@ export function getSelectableCategories(
   return categories
     .filter(
       (cat) =>
-        cat.is_active &&
-        cat.kind === kind &&
-        cat.slug !== SYSTEM_CATEGORY_SLUGS.MAINTENANCE_REFUND,
+        cat.is_active && cat.kind === kind && cat.slug !== SYSTEM_CATEGORY_SLUGS.MAINTENANCE_REFUND,
     )
     .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
 }
@@ -523,10 +521,7 @@ export function buildCreateTransactionPayload(input: {
   }
 
   if (form.type === 'transfer') {
-    if (
-      form.transferDirection !== 'cash_to_bank' &&
-      form.transferDirection !== 'bank_to_cash'
-    ) {
+    if (form.transferDirection !== 'cash_to_bank' && form.transferDirection !== 'bank_to_cash') {
       fieldErrors.transferDirection = 'Please choose transfer direction.';
     }
 
@@ -536,9 +531,7 @@ export function buildCreateTransactionPayload(input: {
     }
 
     const defaultTransferDesc =
-      form.transferDirection === 'cash_to_bank'
-        ? 'Cash to Bank transfer'
-        : 'Bank to Cash transfer';
+      form.transferDirection === 'cash_to_bank' ? 'Cash to Bank transfer' : 'Bank to Cash transfer';
 
     return {
       ok: true,
@@ -562,7 +555,7 @@ export function buildCreateTransactionPayload(input: {
   }
 
   const selectedCategory = form.categoryId
-    ? categories.find((cat) => cat.id === form.categoryId) ?? null
+    ? (categories.find((cat) => cat.id === form.categoryId) ?? null)
     : null;
 
   if (!form.categoryId || !selectedCategory) {
@@ -576,8 +569,7 @@ export function buildCreateTransactionPayload(input: {
   }
 
   const isMonthlyMaintenance =
-    form.type === 'credit' &&
-    selectedCategory?.slug === SYSTEM_CATEGORY_SLUGS.MONTHLY_MAINTENANCE;
+    form.type === 'credit' && selectedCategory?.slug === SYSTEM_CATEGORY_SLUGS.MONTHLY_MAINTENANCE;
 
   if (isMonthlyMaintenance) {
     if (!form.flatId) {

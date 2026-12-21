@@ -21,7 +21,9 @@ import { resolveButtonMinHeight, SeniorButton } from '../../src/ui/index.js';
 const FLAT_ID = '22222222-2222-4222-8222-222222222222';
 const OTHER_FLAT_ID = '33333333-3333-4333-8333-333333333333';
 
-function makeGridRow(overrides: Partial<FlatMaintenanceGridRowDto> = {}): FlatMaintenanceGridRowDto {
+function makeGridRow(
+  overrides: Partial<FlatMaintenanceGridRowDto> = {},
+): FlatMaintenanceGridRowDto {
   return {
     flat_id: FLAT_ID,
     flat_number: '101',
@@ -98,7 +100,10 @@ describe('canShowCollectShortcut & getCollectButtonState', () => {
 
   it('allows Collect shortcut only for Pending and Partial statuses with pending > 0', () => {
     expect(
-      canShowCollectShortcut('treasurer', makeGridRow({ status: 'Pending', flat_pending_paise: 250000 })),
+      canShowCollectShortcut(
+        'treasurer',
+        makeGridRow({ status: 'Pending', flat_pending_paise: 250000 }),
+      ),
     ).toBe(true);
     expect(
       canShowCollectShortcut(
@@ -116,38 +121,38 @@ describe('canShowCollectShortcut & getCollectButtonState', () => {
       canShowCollectShortcut('treasurer', makeGridRow({ status: 'Paid', flat_pending_paise: 0 })),
     ).toBe(false);
     expect(
-      canShowCollectShortcut('admin', makeGridRow({ status: 'Exempt', due_paise: 0, flat_pending_paise: 0, is_exempt: true })),
+      canShowCollectShortcut(
+        'admin',
+        makeGridRow({ status: 'Exempt', due_paise: 0, flat_pending_paise: 0, is_exempt: true }),
+      ),
     ).toBe(false);
     expect(
-      canShowCollectShortcut('treasurer', makeGridRow({ status: 'Pending', flat_pending_paise: 0 })),
+      canShowCollectShortcut(
+        'treasurer',
+        makeGridRow({ status: 'Pending', flat_pending_paise: 0 }),
+      ),
     ).toBe(false);
-    expect(
-      canShowCollectShortcut('treasurer', { status: 'Partial', pending_paise: 50000 }),
-    ).toBe(true);
+    expect(canShowCollectShortcut('treasurer', { status: 'Partial', pending_paise: 50000 })).toBe(
+      true,
+    );
   });
 
   it('returns exact online, offline, and hidden button states', () => {
     const partialRow = makeGridRow({ status: 'Partial', flat_pending_paise: 125000 });
 
-    expect(
-      getCollectButtonState({ role: 'member', row: partialRow, isOnline: true }),
-    ).toEqual({
+    expect(getCollectButtonState({ role: 'member', row: partialRow, isOnline: true })).toEqual({
       visible: false,
       disabled: true,
       offlineCue: null,
     });
 
-    expect(
-      getCollectButtonState({ role: 'treasurer', row: partialRow, isOnline: true }),
-    ).toEqual({
+    expect(getCollectButtonState({ role: 'treasurer', row: partialRow, isOnline: true })).toEqual({
       visible: true,
       disabled: false,
       offlineCue: null,
     });
 
-    expect(
-      getCollectButtonState({ role: 'admin', row: partialRow, isOnline: false }),
-    ).toEqual({
+    expect(getCollectButtonState({ role: 'admin', row: partialRow, isOnline: false })).toEqual({
       visible: true,
       disabled: true,
       offlineCue: OFFLINE_COLLECT_CUE,
@@ -338,7 +343,12 @@ describe('CollectShortcutButton component', () => {
   it('renders nothing for non-treasurer/admin roles or Paid/Exempt flats', () => {
     const pendingRow = makeGridRow({ status: 'Pending', flat_pending_paise: 250000 });
     const paidRow = makeGridRow({ status: 'Paid', flat_pending_paise: 0 });
-    const exemptRow = makeGridRow({ status: 'Exempt', due_paise: 0, flat_pending_paise: 0, is_exempt: true });
+    const exemptRow = makeGridRow({
+      status: 'Exempt',
+      due_paise: 0,
+      flat_pending_paise: 0,
+      is_exempt: true,
+    });
 
     expect(
       CollectShortcutButton({

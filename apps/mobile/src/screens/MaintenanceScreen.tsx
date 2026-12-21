@@ -35,8 +35,7 @@ export interface MaintenanceScreenProps {
   currentIstMonth?: string | undefined;
   isOnline?: boolean | undefined;
   onCollectFlat?:
-    | ((row: FlatMaintenanceGridRowDto, selectedMonth: string) => void | Promise<void>)
-    | undefined;
+    ((row: FlatMaintenanceGridRowDto, selectedMonth: string) => void | Promise<void>) | undefined;
   collectingFlatId?: string | null | undefined;
   testID?: string | undefined;
 }

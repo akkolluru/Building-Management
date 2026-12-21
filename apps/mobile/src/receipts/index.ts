@@ -73,7 +73,4 @@ export {
   type ReceiptPickerSectionProps,
 } from './ReceiptPickerSection.js';
 
-export {
-  ReceiptViewerModal,
-  type ReceiptViewerModalProps,
-} from './ReceiptViewerModal.js';
+export { ReceiptViewerModal, type ReceiptViewerModalProps } from './ReceiptViewerModal.js';

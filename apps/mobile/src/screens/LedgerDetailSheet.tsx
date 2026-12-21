@@ -45,6 +45,7 @@ export interface LedgerDetailSheetProps {
   onFlagSuccess?: ((result: FlagTransactionResult) => void) | undefined;
   onAppendReceipt?: ((item: LedgerItemDto) => void | Promise<void>) | undefined;
   appendingReceipt?: boolean | undefined;
+  appendReceiptError?: string | null | undefined;
   testID?: string | undefined;
 }
 
@@ -87,6 +88,7 @@ export function LedgerDetailSheet({
   onFlagSuccess,
   onAppendReceipt,
   appendingReceipt = false,
+  appendReceiptError = null,
   testID,
 }: LedgerDetailSheetProps) {
   const [undoModalOpen, setUndoModalOpen] = useState(false);
@@ -204,6 +206,11 @@ export function LedgerDetailSheet({
             ) : (
               <View style={styles.receiptBlock}>
                 <Text style={styles.metaText}>No receipt attached to this entry.</Text>
+                {appendReceiptError !== null ? (
+                  <Text style={styles.errorText} testID="ledger-detail-append-receipt-error">
+                    {appendReceiptError}
+                  </Text>
+                ) : null}
                 {canAppendReceipt && onAppendReceipt !== undefined ? (
                   <SeniorButton
                     label="Attach Receipt Photo"
@@ -211,7 +218,7 @@ export function LedgerDetailSheet({
                     fullWidth
                     loading={appendingReceipt}
                     onPress={() => {
-                      void onAppendReceipt(item);
+                      void Promise.resolve(onAppendReceipt(item)).catch(() => undefined);
                     }}
                     testID="ledger-detail-append-receipt-button"
                   />
@@ -329,6 +336,12 @@ const styles = StyleSheet.create({
     fontSize: TYPOGRAPHY.body,
     lineHeight: LINE_HEIGHTS.body,
     color: COLORS.warningText,
+    fontWeight: '600',
+  },
+  errorText: {
+    fontSize: TYPOGRAPHY.body,
+    lineHeight: LINE_HEIGHTS.body,
+    color: COLORS.dangerText,
     fontWeight: '600',
   },
   allocationList: {

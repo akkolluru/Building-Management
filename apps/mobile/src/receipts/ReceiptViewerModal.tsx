@@ -8,13 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import {
-  COLORS,
-  LINE_HEIGHTS,
-  RADII,
-  SPACING,
-  TYPOGRAPHY,
-} from '../ui/theme.js';
+import { COLORS, LINE_HEIGHTS, RADII, SPACING, TYPOGRAPHY } from '../ui/theme.js';
 import { SeniorButton } from '../ui/SeniorButton.js';
 
 export interface ReceiptViewerModalProps {
@@ -113,11 +107,7 @@ export function ReceiptViewerModal({
               <Text style={styles.statusText}>Loading receipt photo…</Text>
             </View>
           ) : effectiveError !== null && effectiveError.trim().length > 0 ? (
-            <View
-              accessibilityRole="alert"
-              style={styles.errorCard}
-              testID="receipt-viewer-error"
-            >
+            <View accessibilityRole="alert" style={styles.errorCard} testID="receipt-viewer-error">
               <Text style={styles.errorText}>{effectiveError}</Text>
               <SeniorButton
                 label="Retry"

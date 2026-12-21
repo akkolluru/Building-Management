@@ -60,10 +60,7 @@ export function MaintenanceAllocationEditor({
 
   if (loading) {
     return (
-      <SeniorCard
-        title="Maintenance Months"
-        {...(testID !== undefined ? { testID } : {})}
-      >
+      <SeniorCard title="Maintenance Months" {...(testID !== undefined ? { testID } : {})}>
         <View style={styles.loadingRow}>
           <ActivityIndicator size="small" color={COLORS.primary} />
           <Text style={styles.helperText}>Loading open dues for Flat {flatNumber}…</Text>

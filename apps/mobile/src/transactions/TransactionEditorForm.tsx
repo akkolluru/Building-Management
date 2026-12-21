@@ -160,7 +160,7 @@ export function applyTransactionTypeChange(
   }
 
   const currentCat = prev.categoryId
-    ? categories.find((c) => c.id === prev.categoryId) ?? null
+    ? (categories.find((c) => c.id === prev.categoryId) ?? null)
     : null;
   const keepCategory = currentCat !== null && currentCat.kind === nextType;
 
@@ -232,7 +232,7 @@ export function TransactionEditorForm({
   );
 
   const selectedCategory = useMemo(
-    () => (form.categoryId ? categories.find((c) => c.id === form.categoryId) ?? null : null),
+    () => (form.categoryId ? (categories.find((c) => c.id === form.categoryId) ?? null) : null),
     [categories, form.categoryId],
   );
 
@@ -242,16 +242,15 @@ export function TransactionEditorForm({
   );
 
   const isMonthlyMaintenance =
-    form.type === 'credit' &&
-    selectedCategory?.slug === SYSTEM_CATEGORY_SLUGS.MONTHLY_MAINTENANCE;
+    form.type === 'credit' && selectedCategory?.slug === SYSTEM_CATEGORY_SLUGS.MONTHLY_MAINTENANCE;
 
   const selectedFlat = useMemo(
-    () => (form.flatId ? flats.find((f) => f.id === form.flatId) ?? null : null),
+    () => (form.flatId ? (flats.find((f) => f.id === form.flatId) ?? null) : null),
     [flats, form.flatId],
   );
 
   const currentOpenDues = useMemo(
-    () => (form.flatId ? openDuesByFlatId[form.flatId] ?? [] : []),
+    () => (form.flatId ? (openDuesByFlatId[form.flatId] ?? []) : []),
     [form.flatId, openDuesByFlatId],
   );
 
@@ -389,7 +388,7 @@ export function TransactionEditorForm({
       allocations: built.p_allocations,
       categorySlug: selectedCategory?.slug ?? null,
       flatId: isMonthlyMaintenance ? form.flatId : null,
-      flatNumber: isMonthlyMaintenance ? selectedFlat?.flat_number ?? null : null,
+      flatNumber: isMonthlyMaintenance ? (selectedFlat?.flat_number ?? null) : null,
       selectedMonths: isMonthlyMaintenance ? [...form.selectedMonths] : [],
       guardrailsConfirmed: {
         highAmount: highAmountCheck.triggered,
@@ -412,7 +411,7 @@ export function TransactionEditorForm({
 
   const resolvedSubmitLabel = submitting
     ? 'Saving...'
-    : submitLabel ?? (isOnline ? 'Confirm & Save' : 'Save Offline Draft');
+    : (submitLabel ?? (isOnline ? 'Confirm & Save' : 'Save Offline Draft'));
 
   return (
     <View style={styles.formContainer} {...(testID !== undefined ? { testID } : {})}>
@@ -440,9 +439,7 @@ export function TransactionEditorForm({
                 testID={`tx-type-${option.value}`}
                 style={[styles.choiceChip, selected && styles.choiceChipSelected]}
               >
-                <Text
-                  style={[styles.choiceChipText, selected && styles.choiceChipTextSelected]}
-                >
+                <Text style={[styles.choiceChipText, selected && styles.choiceChipTextSelected]}>
                   {option.label}
                 </Text>
               </Pressable>
@@ -475,9 +472,7 @@ export function TransactionEditorForm({
                   testID={`tx-transfer-dir-${option.value}`}
                   style={[styles.choiceChip, selected && styles.choiceChipSelected]}
                 >
-                  <Text
-                    style={[styles.choiceChipText, selected && styles.choiceChipTextSelected]}
-                  >
+                  <Text style={[styles.choiceChipText, selected && styles.choiceChipTextSelected]}>
                     {option.label}
                   </Text>
                 </Pressable>
@@ -508,9 +503,7 @@ export function TransactionEditorForm({
                   testID={`tx-payment-mode-${option.value}`}
                   style={[styles.choiceChip, selected && styles.choiceChipSelected]}
                 >
-                  <Text
-                    style={[styles.choiceChipText, selected && styles.choiceChipTextSelected]}
-                  >
+                  <Text style={[styles.choiceChipText, selected && styles.choiceChipTextSelected]}>
                     {option.label}
                   </Text>
                 </Pressable>
@@ -584,9 +577,7 @@ export function TransactionEditorForm({
                       ...prev,
                       categoryId: cat.id,
                       flatId:
-                        cat.slug === SYSTEM_CATEGORY_SLUGS.MONTHLY_MAINTENANCE
-                          ? prev.flatId
-                          : null,
+                        cat.slug === SYSTEM_CATEGORY_SLUGS.MONTHLY_MAINTENANCE ? prev.flatId : null,
                       selectedMonths:
                         cat.slug === SYSTEM_CATEGORY_SLUGS.MONTHLY_MAINTENANCE
                           ? prev.selectedMonths
@@ -596,9 +587,7 @@ export function TransactionEditorForm({
                   testID={`tx-category-${cat.slug}`}
                   style={[styles.choiceChip, selected && styles.choiceChipSelected]}
                 >
-                  <Text
-                    style={[styles.choiceChipText, selected && styles.choiceChipTextSelected]}
-                  >
+                  <Text style={[styles.choiceChipText, selected && styles.choiceChipTextSelected]}>
                     {cat.name}
                   </Text>
                 </Pressable>

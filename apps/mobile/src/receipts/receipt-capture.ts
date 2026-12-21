@@ -41,8 +41,7 @@ export interface PickedImageAsset {
 }
 
 export type PickerResult =
-  | { readonly canceled: true }
-  | { readonly canceled: false; readonly asset: PickedImageAsset };
+  { readonly canceled: true } | { readonly canceled: false; readonly asset: PickedImageAsset };
 
 export interface ImagePickerPort {
   launchCamera(): Promise<PickerResult>;
@@ -166,14 +165,12 @@ export class ExpoImagePickerPort implements ImagePickerPort {
 
 function mapExpoPickerResult(result: {
   canceled: boolean;
-  assets:
-    | Array<{
-        uri: string;
-        width?: number;
-        height?: number;
-        fileSize?: number;
-      }>
-    | null;
+  assets: Array<{
+    uri: string;
+    width?: number;
+    height?: number;
+    fileSize?: number;
+  }> | null;
 }): PickerResult {
   if (result.canceled || !result.assets || result.assets.length === 0) {
     return { canceled: true };

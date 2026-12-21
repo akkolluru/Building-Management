@@ -225,9 +225,7 @@ export async function loadMaintenanceCollectPrefill(
   });
 
   if (error !== null) {
-    throw new Error(
-      `Failed to load open dues for Flat ${trimmedFlatNumber}: ${error.message}`,
-    );
+    throw new Error(`Failed to load open dues for Flat ${trimmedFlatNumber}: ${error.message}`);
   }
 
   const openDues = parseFlatOpenDues(data, flatIdResult.data);
@@ -237,10 +235,7 @@ export async function loadMaintenanceCollectPrefill(
     params.fallbackPendingPaise,
   );
 
-  if (
-    suggestedAmountPaise < MIN_AMOUNT_PAISE ||
-    suggestedAmountPaise > MAX_AMOUNT_PAISE
-  ) {
+  if (suggestedAmountPaise < MIN_AMOUNT_PAISE || suggestedAmountPaise > MAX_AMOUNT_PAISE) {
     throw new Error(
       `No collectable maintenance due found for Flat ${trimmedFlatNumber} (${params.selectedMonth}).`,
     );

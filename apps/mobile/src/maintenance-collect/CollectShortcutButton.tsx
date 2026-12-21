@@ -42,10 +42,7 @@ export function CollectShortcutButton({
       : 'Collect maintenance';
 
   return (
-    <View
-      style={[styles.container, style]}
-      {...(testID !== undefined ? { testID } : {})}
-    >
+    <View style={[styles.container, style]} {...(testID !== undefined ? { testID } : {})}>
       <SeniorButton
         label={COLLECT_BUTTON_LABEL}
         variant="primary"

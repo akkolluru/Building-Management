@@ -85,7 +85,10 @@ const SAMPLE_OPEN_DUES: FlatOpenDueDto[] = [
 ];
 
 function createMockClient(overrides?: {
-  rpcImpl?: (fn: string, args?: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>;
+  rpcImpl?: (
+    fn: string,
+    args?: Record<string, unknown>,
+  ) => Promise<{ data: unknown; error: { message: string } | null }>;
   categories?: CategoryRow[];
   flats?: FlatRow[];
   settings?: AppSettingsRow;

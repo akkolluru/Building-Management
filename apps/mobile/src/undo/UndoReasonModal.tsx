@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { COLORS, LINE_HEIGHTS, RADII, SeniorButton, SeniorCard, SPACING, TYPOGRAPHY } from '../ui/index.js';
+import {
+  COLORS,
+  LINE_HEIGHTS,
+  RADII,
+  SeniorButton,
+  SeniorCard,
+  SPACING,
+  TYPOGRAPHY,
+} from '../ui/index.js';
 import { DEFAULT_QUICK_UNDO_REASON, QUICK_UNDO_REASON_CHIPS } from './undo-window.js';
 
 export interface UndoReasonModalViewProps {
@@ -47,9 +55,7 @@ export function UndoReasonModalView({
         >
           <SeniorCard
             title="Undo Mistake"
-            subtitle={
-              undoLabel ?? 'Tap a reason below to immediately remove this recent entry.'
-            }
+            subtitle={undoLabel ?? 'Tap a reason below to immediately remove this recent entry.'}
           >
             {entrySummary !== undefined && entrySummary.trim().length > 0 ? (
               <View style={styles.summaryBox}>

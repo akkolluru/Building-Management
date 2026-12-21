@@ -104,9 +104,9 @@ describe('Sprint 10 integration — MOB-06 + MOB-07 + MOB-08 + MOB-09', () => {
     });
 
     // 1. MOB-07: Role & status gating + offline cue + live prefill
-    expect(canShowCollectShortcut('member', { status: 'Pending', flat_pending_paise: 250_000 })).toBe(
-      false,
-    );
+    expect(
+      canShowCollectShortcut('member', { status: 'Pending', flat_pending_paise: 250_000 }),
+    ).toBe(false);
     expect(
       getCollectButtonState({
         role: 'treasurer',

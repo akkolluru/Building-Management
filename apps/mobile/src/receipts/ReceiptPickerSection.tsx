@@ -1,18 +1,5 @@
-import {
-  ActivityIndicator,
-  Image,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import {
-  COLORS,
-  LINE_HEIGHTS,
-  RADII,
-  SPACING,
-  TYPOGRAPHY,
-} from '../ui/theme.js';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { COLORS, LINE_HEIGHTS, RADII, SPACING, TYPOGRAPHY } from '../ui/theme.js';
 import { SeniorButton } from '../ui/SeniorButton.js';
 import { SeniorCard } from '../ui/SeniorCard.js';
 import { RECEIPT_TARGET_MAX_BYTES } from './receipt-capture.js';
@@ -62,11 +49,7 @@ export function ReceiptPickerSection({
       {...(testID !== undefined ? { testID } : {})}
     >
       {typeof errorMessage === 'string' && errorMessage.trim().length > 0 ? (
-        <View
-          accessibilityRole="alert"
-          style={styles.errorBanner}
-          testID="receipt-picker-error"
-        >
+        <View accessibilityRole="alert" style={styles.errorBanner} testID="receipt-picker-error">
           <Text style={styles.errorText}>{errorMessage}</Text>
         </View>
       ) : null}

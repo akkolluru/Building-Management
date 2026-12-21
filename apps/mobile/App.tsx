@@ -402,7 +402,9 @@ function AuthenticatedShell({ services, role, isOnline }: AuthenticatedShellProp
           );
         },
         clearUploadedPath: () => {
-          setDraftReceipt((prev) => (prev !== null ? { ...prev, uploadedStoragePath: null } : null));
+          setDraftReceipt((prev) =>
+            prev !== null ? { ...prev, uploadedStoragePath: null } : null,
+          );
         },
         submitWithPath: async (receiptStoragePath) =>
           services.transactionRepository.createTransaction({
@@ -487,6 +489,28 @@ function AuthenticatedShell({ services, role, isOnline }: AuthenticatedShellProp
       services.receiptStorage,
     ],
   );
+
+  const handleLoadViewerReceipt = useCallback(async (): Promise<string> => {
+    if (profile === null || viewerReceiptPath === null) {
+      throw new Error('Receipt path is unavailable.');
+    }
+    const loaded = await loadReceiptForViewer({
+      userId: profile.user_id,
+      receiptStoragePath: viewerReceiptPath,
+      storagePort: services.receiptStorage,
+      fileStore: services.fileStore,
+      fsPort: services.fileSystem,
+      downloaderPort: services.fileDownloader,
+    });
+    return loaded.uri;
+  }, [
+    profile,
+    services.fileDownloader,
+    services.fileStore,
+    services.fileSystem,
+    services.receiptStorage,
+    viewerReceiptPath,
+  ]);
 
   if (profile === null) {
     return <LoadingScreen message="Loading your profile…" />;
@@ -590,21 +614,7 @@ function AuthenticatedShell({ services, role, isOnline }: AuthenticatedShellProp
 
       <ReceiptViewerModal
         visible={viewerReceiptPath !== null}
-        onLoadReceipt={
-          viewerReceiptPath !== null
-            ? async () => {
-                const loaded = await loadReceiptForViewer({
-                  userId: profile.user_id,
-                  receiptStoragePath: viewerReceiptPath,
-                  storagePort: services.receiptStorage,
-                  fileStore: services.fileStore,
-                  fsPort: services.fileSystem,
-                  downloaderPort: services.fileDownloader,
-                });
-                return loaded.uri;
-              }
-            : undefined
-        }
+        onLoadReceipt={viewerReceiptPath !== null ? handleLoadViewerReceipt : undefined}
         onClose={() => setViewerReceiptPath(null)}
         testID="app-receipt-viewer-modal"
       />

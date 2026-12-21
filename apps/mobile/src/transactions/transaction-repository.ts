@@ -12,17 +12,10 @@ import {
   type TransactionType,
   type TransferDirection,
 } from '@repo/shared';
-import type {
-  MobileStoragePort,
-  PendingDraftRecord,
-  ReadCacheKey,
-} from '../contracts/index.js';
+import type { MobileStoragePort, PendingDraftRecord, ReadCacheKey } from '../contracts/index.js';
 import type { ReadResult, SupabaseQueryResult } from '../data/read-repository.js';
 import { parseLedgerPage } from '../data/rpc-parsers.js';
-import type {
-  PendingDraftsRepository,
-  StoredPendingDraftEntry,
-} from '../storage/repositories.js';
+import type { PendingDraftsRepository, StoredPendingDraftEntry } from '../storage/repositories.js';
 import {
   computeMaintenanceAllocationPreview,
   type CreateTransactionFieldsPayload,
@@ -45,10 +38,7 @@ import {
 
 export interface SupabaseListQuery {
   select(columns: string): {
-    order(
-      column: string,
-      options?: { ascending?: boolean },
-    ): PromiseLike<SupabaseQueryResult>;
+    order(column: string, options?: { ascending?: boolean }): PromiseLike<SupabaseQueryResult>;
   };
 }
 
@@ -344,7 +334,9 @@ export class TransactionRepository {
       async () => {
         const { data, error } = await this.client
           .from('flats')
-          .select('id, flat_number, resident_name, is_vacant, fee_override_paise, sort_order, updated_at')
+          .select(
+            'id, flat_number, resident_name, is_vacant, fee_override_paise, sort_order, updated_at',
+          )
           .order('sort_order', { ascending: true });
         if (error) {
           throw new Error(error.message);

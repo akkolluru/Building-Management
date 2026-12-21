@@ -105,6 +105,7 @@ export function LedgerScreen({
   const [rowUndoItem, setRowUndoItem] = useState<LedgerItemDto | null>(null);
   const [rowFlagItem, setRowFlagItem] = useState<LedgerItemDto | null>(null);
   const [appendingReceipt, setAppendingReceipt] = useState(false);
+  const [appendReceiptError, setAppendReceiptError] = useState<string | null>(null);
 
   const loadInitialPage = useCallback(
     async (isRefresh: boolean) => {
@@ -326,7 +327,10 @@ export function LedgerScreen({
       <LedgerDetailSheet
         item={selectedItem}
         displayNameLookup={state.displayNameLookup}
-        onClose={() => setSelectedItem(null)}
+        onClose={() => {
+          setSelectedItem(null);
+          setAppendReceiptError(null);
+        }}
         onViewReceipt={onViewReceipt}
         actorProfile={profile}
         undoFlagClient={undoFlagClient}
@@ -343,11 +347,18 @@ export function LedgerScreen({
           onAppendReceipt !== undefined
             ? async (entry) => {
                 setAppendingReceipt(true);
+                setAppendReceiptError(null);
                 try {
                   await onAppendReceipt(entry);
                   setSelectedItem(null);
                   void loadInitialPage(true);
                   onEntryMutated?.();
+                } catch (err: unknown) {
+                  const message =
+                    err instanceof Error && err.message.trim().length > 0
+                      ? err.message
+                      : 'Could not attach receipt photo. Please try again.';
+                  setAppendReceiptError(message);
                 } finally {
                   setAppendingReceipt(false);
                 }
@@ -355,6 +366,7 @@ export function LedgerScreen({
             : undefined
         }
         appendingReceipt={appendingReceipt}
+        appendReceiptError={appendReceiptError}
         testID="ledger-detail-sheet"
       />
 

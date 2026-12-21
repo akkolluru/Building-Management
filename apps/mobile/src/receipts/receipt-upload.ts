@@ -7,10 +7,7 @@ export const RECEIPT_CONTENT_TYPE = 'image/jpeg' as const;
 const UUID_PATTERN =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
-export type ReceiptUploadErrorCode =
-  | 'INVALID_INPUT'
-  | 'UPLOAD_FAILED'
-  | 'SIGNED_URL_FAILED';
+export type ReceiptUploadErrorCode = 'INVALID_INPUT' | 'UPLOAD_FAILED' | 'SIGNED_URL_FAILED';
 
 export class ReceiptUploadError extends Error {
   readonly code: ReceiptUploadErrorCode;
@@ -124,7 +121,10 @@ export function isStorageObjectNotFoundError(err: unknown): boolean {
         return true;
       }
       const errorRecord = current as unknown as Record<string, unknown>;
-      if (typeof errorRecord.code === 'string' && errorRecord.code.includes(STORAGE_OBJECT_NOT_FOUND)) {
+      if (
+        typeof errorRecord.code === 'string' &&
+        errorRecord.code.includes(STORAGE_OBJECT_NOT_FOUND)
+      ) {
         return true;
       }
       if ('cause' in current && current.cause !== undefined) {
@@ -178,7 +178,10 @@ export async function executeWithReceiptSelfHeal<TResult>(
   const safeLocalUri = assertNonEmptyString(params.localFileUri, 'localFileUri');
 
   let activePath: string;
-  if (typeof params.initialUploadedPath === 'string' && params.initialUploadedPath.trim().length > 0) {
+  if (
+    typeof params.initialUploadedPath === 'string' &&
+    params.initialUploadedPath.trim().length > 0
+  ) {
     activePath = params.initialUploadedPath.trim();
   } else {
     activePath = await params.uploadFresh(safeLocalUri);

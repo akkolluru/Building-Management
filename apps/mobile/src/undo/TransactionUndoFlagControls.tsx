@@ -128,7 +128,8 @@ export function TransactionUndoFlagControls({
       return;
     }
 
-    const tickDelayMs = windowState.remainingMs < 1000 ? Math.max(1, windowState.remainingMs) : 1000;
+    const tickDelayMs =
+      windowState.remainingMs < 1000 ? Math.max(1, windowState.remainingMs) : 1000;
     const intervalId = setInterval(() => {
       setCurrentNowMs(nowMsRef.current());
     }, tickDelayMs);

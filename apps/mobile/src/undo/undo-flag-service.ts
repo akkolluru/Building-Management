@@ -36,11 +36,7 @@ export const FlagTransactionResultSchema = z.object({
 export type FlagTransactionResult = z.infer<typeof FlagTransactionResultSchema>;
 
 export type UndoFlagErrorCode =
-  | 'VALIDATION_ERROR'
-  | 'VERSION_MISMATCH'
-  | 'WINDOW_EXPIRED'
-  | 'FORBIDDEN'
-  | 'RPC_ERROR';
+  'VALIDATION_ERROR' | 'VERSION_MISMATCH' | 'WINDOW_EXPIRED' | 'FORBIDDEN' | 'RPC_ERROR';
 
 export class UndoFlagServiceError extends Error {
   readonly code: UndoFlagErrorCode;
