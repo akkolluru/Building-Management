@@ -48,6 +48,9 @@ export interface TreasurerManualEntryScreenProps {
   renderReceiptSection?: ((context: ReceiptSlotContext) => ReactNode) | undefined;
   receiptStoragePath?: string | null | undefined;
   localReceiptUri?: string | null | undefined;
+  onSubmitOnline?:
+    | ((payload: TransactionEditorSubmitPayload) => Promise<CreateTransactionReplayResultDto>)
+    | undefined;
   onTransactionSaved?: ((event: SavedTransactionEvent) => void) | undefined;
   testID?: string | undefined;
 }
@@ -67,6 +70,7 @@ export function TreasurerManualEntryScreen({
   renderReceiptSection,
   receiptStoragePath,
   localReceiptUri,
+  onSubmitOnline,
   onTransactionSaved,
   testID,
 }: TreasurerManualEntryScreenProps) {
@@ -146,11 +150,13 @@ export function TreasurerManualEntryScreen({
       setLastSavedNotice(null);
 
       if (isOnline) {
-        const result = await repository.createTransaction({
-          clientRequestId: payload.clientRequestId,
-          fields: payload.fields,
-          allocations: payload.allocations,
-        });
+        const result = onSubmitOnline
+          ? await onSubmitOnline(payload)
+          : await repository.createTransaction({
+              clientRequestId: payload.clientRequestId,
+              fields: payload.fields,
+              allocations: payload.allocations,
+            });
 
         setLastSavedNotice(
           result.is_duplicate
@@ -191,7 +197,15 @@ export function TreasurerManualEntryScreen({
         payload,
       });
     },
-    [effectiveTodayIst, isOnline, localReceiptUri, onTransactionSaved, profile.user_id, repository],
+    [
+      effectiveTodayIst,
+      isOnline,
+      localReceiptUri,
+      onSubmitOnline,
+      onTransactionSaved,
+      profile.user_id,
+      repository,
+    ],
   );
 
   return (

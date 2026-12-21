@@ -5,6 +5,7 @@ import type { CachedUserProfile } from '../contracts/index.js';
 import {
   clampBillingMonth,
   type FlatMaintenanceGridDto,
+  type FlatMaintenanceGridRowDto,
   formatCollectionRate,
   formatYearMonthLabel,
   getFlatDisplayBadges,
@@ -13,6 +14,7 @@ import {
   type MobileReadRepository,
   stepBillingMonth,
 } from '../data/index.js';
+import { CollectShortcutButton } from '../maintenance-collect/index.js';
 import {
   COLORS,
   EmptyState,
@@ -31,6 +33,11 @@ export interface MaintenanceScreenProps {
   repository: MobileReadRepository;
   profile: CachedUserProfile;
   currentIstMonth?: string | undefined;
+  isOnline?: boolean | undefined;
+  onCollectFlat?:
+    | ((row: FlatMaintenanceGridRowDto, selectedMonth: string) => void | Promise<void>)
+    | undefined;
+  collectingFlatId?: string | null | undefined;
   testID?: string | undefined;
 }
 
@@ -49,6 +56,9 @@ export function MaintenanceScreen({
   repository,
   profile,
   currentIstMonth,
+  isOnline,
+  onCollectFlat,
+  collectingFlatId = null,
   testID,
 }: MaintenanceScreenProps) {
   const effectiveCurrentMonth = currentIstMonth ?? getCurrentIstMonth();
@@ -310,6 +320,19 @@ export function MaintenanceScreen({
                       <Text style={styles.arrearsLabel}>Cumulative Arrears:</Text>
                       <InrAmountText paise={row.cumulative_arrears_paise} size="row" tone="debit" />
                     </View>
+                  ) : null}
+
+                  {onCollectFlat !== undefined ? (
+                    <CollectShortcutButton
+                      role={profile.role}
+                      row={row}
+                      isOnline={isOnline ?? !state.fromCache}
+                      loading={collectingFlatId === row.flat_id}
+                      onPress={() => {
+                        void onCollectFlat(row, state.selectedMonth);
+                      }}
+                      testID={`maintenance-collect-${row.flat_number}`}
+                    />
                   ) : null}
                 </View>
               );
