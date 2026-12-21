@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export const MAX_OBJECTS_PER_RUN = 100;
+export const MAX_SCANNED_OBJECTS_PER_RUN = 1000;
 export const ORPHAN_AGE_HOURS = 72;
 export const ORPHAN_AGE_MS = ORPHAN_AGE_HOURS * 60 * 60 * 1000;
 export const LIST_PAGE_SIZE = 100;
@@ -95,18 +96,29 @@ function chunkArray<T>(items: readonly T[], chunkSize: number): T[][] {
   return chunks;
 }
 
+interface ScanBudget {
+  scanned: number;
+  maxScanned: number;
+  capReached: boolean;
+}
+
 /**
- * Recursively lists all file objects in a Supabase Storage bucket with pagination,
- * filtering strictly to objects with a valid `created_at` older than `cutoffMs`.
+ * Recursively lists file objects in a Supabase Storage bucket with pagination,
+ * filtering strictly to objects with a valid `created_at` older than `cutoffMs`,
+ * while stopping once `scanBudget` reaches `MAX_SCANNED_OBJECTS_PER_RUN`.
  */
 async function listExpiredObjectsRecursive(
   adminClient: SupabaseClient,
   bucket: 'receipts' | 'voice-notes',
   cutoffMs: number,
+  scanBudget: ScanBudget,
   prefix = '',
   depth = 0,
 ): Promise<ListedStorageObject[]> {
-  if (depth > MAX_FOLDER_DEPTH) {
+  if (depth > MAX_FOLDER_DEPTH || scanBudget.scanned >= scanBudget.maxScanned) {
+    if (scanBudget.scanned >= scanBudget.maxScanned) {
+      scanBudget.capReached = true;
+    }
     return [];
   }
 
@@ -114,7 +126,7 @@ async function listExpiredObjectsRecursive(
   const subFolders: string[] = [];
   let offset = 0;
 
-  while (true) {
+  while (scanBudget.scanned < scanBudget.maxScanned) {
     const { data, error } = await adminClient.storage.from(bucket).list(prefix, {
       limit: LIST_PAGE_SIZE,
       offset,
@@ -133,6 +145,12 @@ async function listExpiredObjectsRecursive(
     }
 
     for (const entry of entries) {
+      if (scanBudget.scanned >= scanBudget.maxScanned) {
+        scanBudget.capReached = true;
+        break;
+      }
+      scanBudget.scanned += 1;
+
       if (!isSafeSegment(entry.name)) {
         continue;
       }
@@ -157,6 +175,11 @@ async function listExpiredObjectsRecursive(
       }
     }
 
+    if (scanBudget.scanned >= scanBudget.maxScanned) {
+      scanBudget.capReached = true;
+      break;
+    }
+
     if (entries.length < LIST_PAGE_SIZE) {
       break;
     }
@@ -164,10 +187,15 @@ async function listExpiredObjectsRecursive(
   }
 
   for (const folderPrefix of subFolders) {
+    if (scanBudget.scanned >= scanBudget.maxScanned) {
+      scanBudget.capReached = true;
+      break;
+    }
     const nested = await listExpiredObjectsRecursive(
       adminClient,
       bucket,
       cutoffMs,
+      scanBudget,
       folderPrefix,
       depth + 1,
     );
@@ -287,6 +315,11 @@ export async function runOrphanStorageCleanup(
   let orphanVoiceFilesDeleted = 0;
   let totalDeleted = 0;
   let capReached = false;
+  const scanBudget: ScanBudget = {
+    scanned: 0,
+    maxScanned: MAX_SCANNED_OBJECTS_PER_RUN,
+    capReached: false,
+  };
 
   // ============================================================================
   // Step A — Expired >30d solely-discarded/failed `voice-notes`
@@ -350,7 +383,11 @@ export async function runOrphanStorageCleanup(
       adminClient,
       'receipts',
       orphanCutoffMs,
+      scanBudget,
     );
+    if (scanBudget.capReached) {
+      capReached = true;
+    }
     candidateReceipts.sort((a, b) => a.createdAtMs - b.createdAtMs || a.path.localeCompare(b.path));
 
     if (candidateReceipts.length > 0) {
@@ -374,12 +411,16 @@ export async function runOrphanStorageCleanup(
   // ============================================================================
   // Step C — Unlinked >72h `voice-notes`
   // ============================================================================
-  if (remainingBudget > 0) {
+  if (remainingBudget > 0 && !scanBudget.capReached) {
     const candidateVoiceNotes = await listExpiredObjectsRecursive(
       adminClient,
       'voice-notes',
       orphanCutoffMs,
+      scanBudget,
     );
+    if (scanBudget.capReached) {
+      capReached = true;
+    }
     candidateVoiceNotes.sort(
       (a, b) => a.createdAtMs - b.createdAtMs || a.path.localeCompare(b.path),
     );
