@@ -1,3 +1,4 @@
+import { formatPaiseToInr } from '@repo/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { CachedUserProfile } from '../contracts/index.js';
@@ -25,12 +26,24 @@ import {
   StatusBadge,
   TYPOGRAPHY,
 } from '../ui/index.js';
+import {
+  executeFlagTransaction,
+  executeQuickUndo,
+  FlagMistakeModal,
+  type SupabaseUndoFlagClient,
+  TransactionUndoFlagControls,
+  UndoReasonModal,
+} from '../undo/index.js';
 import { LedgerDetailSheet } from './LedgerDetailSheet.js';
 
 export interface LedgerScreenProps {
   repository: MobileReadRepository;
   profile: CachedUserProfile;
   onViewReceipt?: ((receiptStoragePath: string) => void | Promise<void>) | undefined;
+  undoFlagClient?: SupabaseUndoFlagClient | undefined;
+  clockSkewMs?: number | undefined;
+  onAppendReceipt?: ((item: LedgerItemDto) => Promise<void>) | undefined;
+  onEntryMutated?: (() => void) | undefined;
   testID?: string | undefined;
 }
 
@@ -66,7 +79,16 @@ function resolveRowAmountDisplay(item: LedgerItemDto): {
   }
 }
 
-export function LedgerScreen({ repository, profile, onViewReceipt, testID }: LedgerScreenProps) {
+export function LedgerScreen({
+  repository,
+  profile,
+  onViewReceipt,
+  undoFlagClient,
+  clockSkewMs = 0,
+  onAppendReceipt,
+  onEntryMutated,
+  testID,
+}: LedgerScreenProps) {
   const [state, setState] = useState<LedgerState>({
     items: [],
     nextCursor: null,
@@ -80,6 +102,10 @@ export function LedgerScreen({ repository, profile, onViewReceipt, testID }: Led
     error: null,
   });
   const [selectedItem, setSelectedItem] = useState<LedgerItemDto | null>(null);
+  const [rowUndoItem, setRowUndoItem] = useState<LedgerItemDto | null>(null);
+  const [rowFlagItem, setRowFlagItem] = useState<LedgerItemDto | null>(null);
+  const [appendingReceipt, setAppendingReceipt] = useState(false);
+  const [appendReceiptError, setAppendReceiptError] = useState<string | null>(null);
 
   const loadInitialPage = useCallback(
     async (isRefresh: boolean) => {
@@ -260,6 +286,21 @@ export function LedgerScreen({ repository, profile, onViewReceipt, testID }: Led
                 )}
                 {item.is_flagged ? <StatusBadge status="Flagged" /> : null}
               </View>
+
+              {undoFlagClient !== undefined ? (
+                <TransactionUndoFlagControls
+                  createdAtIso={item.created_at}
+                  createdByUserId={item.created_by}
+                  actorUserId={profile.user_id}
+                  actorRole={profile.role}
+                  isFlagged={item.is_flagged}
+                  clockSkewMs={clockSkewMs}
+                  showFlaggedBadge={false}
+                  onPressUndo={() => setRowUndoItem(item)}
+                  onPressFlag={() => setRowFlagItem(item)}
+                  testID={`ledger-row-undo-flag-${item.id}`}
+                />
+              ) : null}
             </Pressable>
           );
         })}
@@ -286,10 +327,88 @@ export function LedgerScreen({ repository, profile, onViewReceipt, testID }: Led
       <LedgerDetailSheet
         item={selectedItem}
         displayNameLookup={state.displayNameLookup}
-        onClose={() => setSelectedItem(null)}
+        onClose={() => {
+          setSelectedItem(null);
+          setAppendReceiptError(null);
+        }}
         onViewReceipt={onViewReceipt}
+        actorProfile={profile}
+        undoFlagClient={undoFlagClient}
+        clockSkewMs={clockSkewMs}
+        onUndoSuccess={() => {
+          void loadInitialPage(true);
+          onEntryMutated?.();
+        }}
+        onFlagSuccess={() => {
+          void loadInitialPage(true);
+          onEntryMutated?.();
+        }}
+        onAppendReceipt={
+          onAppendReceipt !== undefined
+            ? async (entry) => {
+                setAppendingReceipt(true);
+                setAppendReceiptError(null);
+                try {
+                  await onAppendReceipt(entry);
+                  setSelectedItem(null);
+                  void loadInitialPage(true);
+                  onEntryMutated?.();
+                } catch (err: unknown) {
+                  const message =
+                    err instanceof Error && err.message.trim().length > 0
+                      ? err.message
+                      : 'Could not attach receipt photo. Please try again.';
+                  setAppendReceiptError(message);
+                } finally {
+                  setAppendingReceipt(false);
+                }
+              }
+            : undefined
+        }
+        appendingReceipt={appendingReceipt}
+        appendReceiptError={appendReceiptError}
         testID="ledger-detail-sheet"
       />
+
+      {undoFlagClient !== undefined && rowUndoItem !== null ? (
+        <UndoReasonModal
+          visible
+          entrySummary={`${formatPaiseToInr(rowUndoItem.amount_paise)} · ${rowUndoItem.description}`}
+          onConfirmUndo={async (reason) => {
+            await executeQuickUndo({
+              client: undoFlagClient,
+              transactionId: rowUndoItem.id,
+              expectedVersion: rowUndoItem.version,
+              reason,
+            });
+            setRowUndoItem(null);
+            void loadInitialPage(true);
+            onEntryMutated?.();
+          }}
+          onCancel={() => setRowUndoItem(null)}
+          testID="ledger-row-undo-modal"
+        />
+      ) : null}
+
+      {undoFlagClient !== undefined && rowFlagItem !== null ? (
+        <FlagMistakeModal
+          visible
+          entrySummary={`${formatPaiseToInr(rowFlagItem.amount_paise)} · ${rowFlagItem.description}`}
+          onSubmitFlag={async (flagNote) => {
+            await executeFlagTransaction({
+              client: undoFlagClient,
+              transactionId: rowFlagItem.id,
+              expectedVersion: rowFlagItem.version,
+              flagNote,
+            });
+            setRowFlagItem(null);
+            void loadInitialPage(true);
+            onEntryMutated?.();
+          }}
+          onCancel={() => setRowFlagItem(null)}
+          testID="ledger-row-flag-modal"
+        />
+      ) : null}
     </View>
   );
 }

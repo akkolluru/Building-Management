@@ -15,3 +15,20 @@ export * from './data/index.js';
 export * from './navigation/index.js';
 export * from './screens/index.js';
 export * from './update/index.js';
+export * from './transactions/index.js';
+export * from './receipts/index.js';
+export * from './undo/index.js';
+export {
+  canShowCollectShortcut,
+  COLLECT_BUTTON_LABEL,
+  CollectShortcutButton,
+  getCollectButtonState,
+  loadMaintenanceCollectPrefill,
+  OFFLINE_COLLECT_CUE,
+  type CollectButtonState,
+  type CollectShortcutButtonProps,
+  type CollectShortcutRow,
+  type LoadMaintenanceCollectPrefillParams,
+  type MaintenanceCollectPrefill,
+  type MaintenanceCollectRpcClient,
+} from './maintenance-collect/index.js';

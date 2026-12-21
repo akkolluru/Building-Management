@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { formatPaiseToInr } from '@repo/shared';
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { CachedUserProfile } from '../contracts/index.js';
 import {
   formatIstDateLabel,
   formatLedgerEntrySubtitle,
@@ -20,12 +22,30 @@ import {
   StatusBadge,
   TYPOGRAPHY,
 } from '../ui/index.js';
+import {
+  executeFlagTransaction,
+  executeQuickUndo,
+  FlagMistakeModal,
+  type FlagTransactionResult,
+  type QuickUndoResult,
+  type SupabaseUndoFlagClient,
+  TransactionUndoFlagControls,
+  UndoReasonModal,
+} from '../undo/index.js';
 
 export interface LedgerDetailSheetProps {
   item: LedgerItemDto | null;
   displayNameLookup: Readonly<Record<string, string>>;
   onClose: () => void;
   onViewReceipt?: ((receiptStoragePath: string) => void | Promise<void>) | undefined;
+  actorProfile?: CachedUserProfile | undefined;
+  undoFlagClient?: SupabaseUndoFlagClient | undefined;
+  clockSkewMs?: number | undefined;
+  onUndoSuccess?: ((result: QuickUndoResult) => void) | undefined;
+  onFlagSuccess?: ((result: FlagTransactionResult) => void) | undefined;
+  onAppendReceipt?: ((item: LedgerItemDto) => void | Promise<void>) | undefined;
+  appendingReceipt?: boolean | undefined;
+  appendReceiptError?: string | null | undefined;
   testID?: string | undefined;
 }
 
@@ -61,8 +81,19 @@ export function LedgerDetailSheet({
   displayNameLookup,
   onClose,
   onViewReceipt,
+  actorProfile,
+  undoFlagClient,
+  clockSkewMs = 0,
+  onUndoSuccess,
+  onFlagSuccess,
+  onAppendReceipt,
+  appendingReceipt = false,
+  appendReceiptError = null,
   testID,
 }: LedgerDetailSheetProps) {
+  const [undoModalOpen, setUndoModalOpen] = useState(false);
+  const [flagModalOpen, setFlagModalOpen] = useState(false);
+
   if (item === null) {
     return null;
   }
@@ -76,6 +107,12 @@ export function LedgerDetailSheet({
     : null;
   const hasReceipt =
     item.receipt_storage_path !== null && item.receipt_storage_path.trim().length > 0;
+  const canAppendReceipt =
+    !hasReceipt &&
+    onAppendReceipt !== undefined &&
+    actorProfile !== undefined &&
+    (actorProfile.role === 'admin' ||
+      (actorProfile.role === 'treasurer' && item.created_by === actorProfile.user_id));
 
   return (
     <Modal
@@ -167,9 +204,42 @@ export function LedgerDetailSheet({
                 ) : null}
               </View>
             ) : (
-              <Text style={styles.metaText}>No receipt attached to this entry.</Text>
+              <View style={styles.receiptBlock}>
+                <Text style={styles.metaText}>No receipt attached to this entry.</Text>
+                {appendReceiptError !== null ? (
+                  <Text style={styles.errorText} testID="ledger-detail-append-receipt-error">
+                    {appendReceiptError}
+                  </Text>
+                ) : null}
+                {canAppendReceipt && onAppendReceipt !== undefined ? (
+                  <SeniorButton
+                    label="Attach Receipt Photo"
+                    variant="secondary"
+                    fullWidth
+                    loading={appendingReceipt}
+                    onPress={() => {
+                      void Promise.resolve(onAppendReceipt(item)).catch(() => undefined);
+                    }}
+                    testID="ledger-detail-append-receipt-button"
+                  />
+                ) : null}
+              </View>
             )}
           </SeniorCard>
+
+          {actorProfile !== undefined && undoFlagClient !== undefined ? (
+            <TransactionUndoFlagControls
+              createdAtIso={item.created_at}
+              createdByUserId={item.created_by}
+              actorUserId={actorProfile.user_id}
+              actorRole={actorProfile.role}
+              isFlagged={item.is_flagged}
+              clockSkewMs={clockSkewMs}
+              onPressUndo={() => setUndoModalOpen(true)}
+              onPressFlag={() => setFlagModalOpen(true)}
+              testID="ledger-detail-undo-flag-controls"
+            />
+          ) : null}
 
           <SeniorButton
             label="Back to Ledger"
@@ -179,6 +249,45 @@ export function LedgerDetailSheet({
             testID="ledger-detail-close-bottom"
           />
         </ScrollView>
+
+        {undoFlagClient !== undefined ? (
+          <>
+            <UndoReasonModal
+              visible={undoModalOpen}
+              entrySummary={`${formatPaiseToInr(item.amount_paise)} · ${item.description}`}
+              onConfirmUndo={async (reason) => {
+                const result = await executeQuickUndo({
+                  client: undoFlagClient,
+                  transactionId: item.id,
+                  expectedVersion: item.version,
+                  reason,
+                });
+                setUndoModalOpen(false);
+                onUndoSuccess?.(result);
+                onClose();
+              }}
+              onCancel={() => setUndoModalOpen(false)}
+              testID="ledger-detail-undo-modal"
+            />
+            <FlagMistakeModal
+              visible={flagModalOpen}
+              entrySummary={`${formatPaiseToInr(item.amount_paise)} · ${item.description}`}
+              onSubmitFlag={async (flagNote) => {
+                const result = await executeFlagTransaction({
+                  client: undoFlagClient,
+                  transactionId: item.id,
+                  expectedVersion: item.version,
+                  flagNote,
+                });
+                setFlagModalOpen(false);
+                onFlagSuccess?.(result);
+                onClose();
+              }}
+              onCancel={() => setFlagModalOpen(false)}
+              testID="ledger-detail-flag-modal"
+            />
+          </>
+        ) : null}
       </View>
     </Modal>
   );
@@ -227,6 +336,12 @@ const styles = StyleSheet.create({
     fontSize: TYPOGRAPHY.body,
     lineHeight: LINE_HEIGHTS.body,
     color: COLORS.warningText,
+    fontWeight: '600',
+  },
+  errorText: {
+    fontSize: TYPOGRAPHY.body,
+    lineHeight: LINE_HEIGHTS.body,
+    color: COLORS.dangerText,
     fontWeight: '600',
   },
   allocationList: {

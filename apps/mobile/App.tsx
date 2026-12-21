@@ -1,41 +1,76 @@
 import NetInfo from '@react-native-community/netinfo';
-import type { ActiveUserRole } from '@repo/shared';
+import {
+  type ActiveUserRole,
+  type CreateTransactionReplayResultDto,
+  formatPaiseToInr,
+  SYSTEM_CATEGORY_SLUGS,
+} from '@repo/shared';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   adaptSupabaseClient,
   type AppUpdateInfo,
+  attachReceiptPostSave,
+  type AttachReceiptRpcClient,
   AuthController,
   AuthProvider,
   BalancesScreen,
+  captureAndCompressReceipt,
   checkForApkUpdate,
   COLORS,
+  computeClockSkewMs,
   createMobileSupabaseClient,
   createNativeGoogleSignInPort,
+  createSupabaseAttachReceiptRpcClient,
+  createSupabaseReceiptStoragePort,
+  DocumentFileStore,
+  executeQuickUndo,
+  executeWithReceiptSelfHeal,
+  ExpoFileDownloaderPort,
   ExpoFileSystemPort,
+  ExpoImageManipulatorPort,
+  ExpoImagePickerPort,
   ExpoSqliteExecutor,
+  type FlatMaintenanceGridRowDto,
   isActiveUserRole,
+  type LedgerItemDto,
   LedgerScreen,
   LINE_HEIGHTS,
+  loadMaintenanceCollectPrefill,
+  loadReceiptForViewer,
   MaintenanceScreen,
   MobileReadRepository,
   MobileStorageService,
   type MobileTabId,
   PendingApprovalScreen,
+  PendingDraftsRepository,
+  PostSaveUndoBanner,
+  ReceiptPickerSection,
+  ReceiptViewerModal,
+  recoverPendingCameraResult,
   resolveActiveTabForRole,
   RoleTabs,
+  type SavedTransactionEvent,
   SecureStoreAdapter,
   SeniorCard,
   SignInScreen,
   SPACING,
   type SupabaseReadClient,
-  TreasurerRecordPlaceholderScreen,
+  type SupabaseReceiptStoragePort,
+  type SupabaseTransactionClient,
+  type SupabaseUndoFlagClient,
+  type TransactionEditorInitialValues,
+  type TransactionEditorSubmitPayload,
+  TransactionRepository,
+  TreasurerManualEntryScreen,
   TYPOGRAPHY,
+  UndoReasonModal,
   UpdateBanner,
+  uploadReceiptPhoto,
   useAuth,
 } from './src/index.js';
 
@@ -49,8 +84,37 @@ interface MobileRuntimeConfig {
 
 interface MobileRuntimeServices {
   storage: MobileStorageService;
+  fileStore: DocumentFileStore;
+  fileSystem: ExpoFileSystemPort;
   authController: AuthController;
   readRepository: MobileReadRepository;
+  transactionRepository: TransactionRepository;
+  receiptStorage: SupabaseReceiptStoragePort;
+  attachReceiptRpc: AttachReceiptRpcClient;
+  undoFlagClient: SupabaseUndoFlagClient;
+  imagePicker: ExpoImagePickerPort;
+  imageManipulator: ExpoImageManipulatorPort;
+  fileDownloader: ExpoFileDownloaderPort;
+  rpcClient: {
+    rpc: (
+      fn: string,
+      args?: Record<string, unknown>,
+    ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+  };
+}
+
+interface PendingPostSaveUndo {
+  transactionId: string;
+  version: number;
+  createdAtIso: string;
+  clockSkewMs: number;
+  summaryText: string;
+}
+
+interface AttachedDraftReceipt {
+  uri: string;
+  sizeBytes: number;
+  uploadedStoragePath: string | null;
 }
 
 function readPublicString(extra: Record<string, unknown> | undefined, key: string): string {
@@ -93,6 +157,35 @@ function adaptSupabaseReadClient(client: SupabaseClient): SupabaseReadClient {
   };
 }
 
+function adaptSupabaseTransactionClient(client: SupabaseClient): SupabaseTransactionClient {
+  return {
+    rpc: (fn, args) => client.rpc(fn, args),
+    from(table: 'categories' | 'flats' | 'app_settings') {
+      if (table === 'app_settings') {
+        return {
+          select: (columns: string) => ({
+            eq: (column: string, value: number) => ({
+              single: () => client.from('app_settings').select(columns).eq(column, value).single(),
+            }),
+          }),
+        };
+      }
+      return {
+        select: (columns: string) => ({
+          order: (column: string, options?: { ascending?: boolean }) =>
+            client.from(table).select(columns).order(column, options),
+        }),
+      };
+    },
+  } as SupabaseTransactionClient;
+}
+
+function adaptSupabaseUndoFlagClient(client: SupabaseClient): SupabaseUndoFlagClient {
+  return {
+    rpc: (fn, args) => client.rpc(fn, args),
+  };
+}
+
 async function checkIsOnline(): Promise<boolean> {
   try {
     const state = await NetInfo.fetch();
@@ -126,13 +219,32 @@ function ConfigErrorScreen({ message }: { message: string }) {
 }
 
 interface AuthenticatedShellProps {
-  repository: MobileReadRepository;
+  services: MobileRuntimeServices;
   role: ActiveUserRole;
+  isOnline: boolean;
 }
 
-function AuthenticatedShell({ repository, role }: AuthenticatedShellProps) {
+function AuthenticatedShell({ services, role, isOnline }: AuthenticatedShellProps) {
   const { profile, signOut } = useAuth();
   const [activeTab, setActiveTab] = useState<MobileTabId>('balances');
+  const [prefillValues, setPrefillValues] = useState<TransactionEditorInitialValues | undefined>(
+    undefined,
+  );
+  const [recordFormKey, setRecordFormKey] = useState(0);
+  const [collectingFlatId, setCollectingFlatId] = useState<string | null>(null);
+
+  // MOB-08: Local draft receipt state for the Manual Entry form
+  const [draftReceipt, setDraftReceipt] = useState<AttachedDraftReceipt | null>(null);
+  const [isCompressingReceipt, setIsCompressingReceipt] = useState(false);
+  const [receiptPickerError, setReceiptPickerError] = useState<string | null>(null);
+
+  // MOB-08: Lazy 5-min signed-URL receipt viewer modal state
+  const [viewerReceiptPath, setViewerReceiptPath] = useState<string | null>(null);
+
+  // MOB-09: Post-save 10-second Undo banner + Undo reason modal state
+  const [postSaveUndo, setPostSaveUndo] = useState<PendingPostSaveUndo | null>(null);
+  const [undoModalOpen, setUndoModalOpen] = useState(false);
+  const [clockSkewMs, setClockSkewMs] = useState(0);
 
   const effectiveTab = resolveActiveTabForRole(activeTab, role);
 
@@ -142,16 +254,290 @@ function AuthenticatedShell({ repository, role }: AuthenticatedShellProps) {
     }
   }, [activeTab, effectiveTab]);
 
+  // Recover pending camera result if Android OEM killed the Expo activity mid-capture
+  useEffect(() => {
+    let active = true;
+
+    async function recoverPendingPhoto() {
+      try {
+        const pending = await recoverPendingCameraResult(services.imagePicker);
+        if (!active || pending === null) {
+          return;
+        }
+        setIsCompressingReceipt(true);
+        const compressed = await captureAndCompressReceipt({
+          source: 'camera',
+          pickerPort: {
+            launchCamera: async () => ({ canceled: false, asset: pending }),
+            launchGallery: async () => ({ canceled: false, asset: pending }),
+            getPendingResultAsync: async () => ({ canceled: true }),
+          },
+          manipulatorPort: services.imageManipulator,
+        });
+        if (active && compressed !== null) {
+          setDraftReceipt({
+            uri: compressed.uri,
+            sizeBytes: compressed.sizeBytes,
+            uploadedStoragePath: null,
+          });
+        }
+      } catch {
+        // Ignore recovery errors silently; user can re-pick receipt manually
+      } finally {
+        if (active) {
+          setIsCompressingReceipt(false);
+        }
+      }
+    }
+
+    void recoverPendingPhoto();
+    return () => {
+      active = false;
+    };
+  }, [services.imageManipulator, services.imagePicker]);
+
+  const handlePickReceipt = useCallback(
+    async (source: 'camera' | 'gallery') => {
+      setReceiptPickerError(null);
+      setIsCompressingReceipt(true);
+      try {
+        const compressed = await captureAndCompressReceipt({
+          source,
+          pickerPort: services.imagePicker,
+          manipulatorPort: services.imageManipulator,
+        });
+        if (compressed !== null) {
+          setDraftReceipt({
+            uri: compressed.uri,
+            sizeBytes: compressed.sizeBytes,
+            uploadedStoragePath: null,
+          });
+        }
+      } catch (error: unknown) {
+        const message =
+          error instanceof Error && error.message.trim().length > 0
+            ? error.message
+            : 'Unable to attach receipt photo.';
+        setReceiptPickerError(message);
+      } finally {
+        setIsCompressingReceipt(false);
+      }
+    },
+    [services.imageManipulator, services.imagePicker],
+  );
+
+  const handleCollectFlat = useCallback(
+    async (row: FlatMaintenanceGridRowDto, selectedMonth: string) => {
+      if (profile === null) {
+        return;
+      }
+      setCollectingFlatId(row.flat_id);
+      try {
+        const [prefill, refData] = await Promise.all([
+          loadMaintenanceCollectPrefill({
+            client: services.rpcClient,
+            flatId: row.flat_id,
+            flatNumber: row.flat_number,
+            selectedMonth,
+            fallbackPendingPaise: row.flat_pending_paise,
+            isOnline,
+          }),
+          services.transactionRepository.fetchReferenceData(profile.user_id),
+        ]);
+
+        const maintenanceCategory = refData.categories.find(
+          (cat) => cat.slug === SYSTEM_CATEGORY_SLUGS.MONTHLY_MAINTENANCE,
+        );
+
+        setPrefillValues({
+          type: 'credit',
+          paymentMode: 'cash',
+          amountInput: prefill.suggestedAmountInr,
+          categoryId: maintenanceCategory?.id ?? null,
+          flatId: prefill.flatId,
+          selectedMonths: prefill.preferredMonths,
+          description: prefill.description,
+        });
+        setDraftReceipt(null);
+        setReceiptPickerError(null);
+        setRecordFormKey((prev) => prev + 1);
+        setActiveTab('record');
+      } catch {
+        // Offline or RPC error is already guarded by CollectShortcutButton / MaintenanceScreen
+      } finally {
+        setCollectingFlatId(null);
+      }
+    },
+    [isOnline, profile, services.rpcClient, services.transactionRepository],
+  );
+
+  const handleSubmitOnlineWithReceipt = useCallback(
+    async (payload: TransactionEditorSubmitPayload): Promise<CreateTransactionReplayResultDto> => {
+      if (profile === null) {
+        throw new Error('User profile is unavailable.');
+      }
+
+      if (draftReceipt === null) {
+        return services.transactionRepository.createTransaction({
+          clientRequestId: payload.clientRequestId,
+          fields: payload.fields,
+          allocations: payload.allocations,
+        });
+      }
+
+      const outcome = await executeWithReceiptSelfHeal({
+        initialUploadedPath: draftReceipt.uploadedStoragePath,
+        localFileUri: draftReceipt.uri,
+        uploadFresh: async (localUri) => {
+          const uploaded = await uploadReceiptPhoto({
+            storage: services.receiptStorage,
+            userId: profile.user_id,
+            localFileUri: localUri,
+          });
+          return uploaded.storagePath;
+        },
+        persistUploadedPath: (storagePath) => {
+          setDraftReceipt((prev) =>
+            prev !== null ? { ...prev, uploadedStoragePath: storagePath } : null,
+          );
+        },
+        clearUploadedPath: () => {
+          setDraftReceipt((prev) =>
+            prev !== null ? { ...prev, uploadedStoragePath: null } : null,
+          );
+        },
+        submitWithPath: async (receiptStoragePath) =>
+          services.transactionRepository.createTransaction({
+            clientRequestId: payload.clientRequestId,
+            fields: {
+              ...payload.fields,
+              receipt_storage_path: receiptStoragePath,
+            },
+            allocations: payload.allocations,
+          }),
+      });
+      return outcome.result;
+    },
+    [draftReceipt, profile, services.receiptStorage, services.transactionRepository],
+  );
+
+  const handleTransactionSaved = useCallback((event: SavedTransactionEvent) => {
+    setDraftReceipt(null);
+    setReceiptPickerError(null);
+    setPrefillValues(undefined);
+
+    if (event.mode === 'online' && !event.result.is_deleted) {
+      const receivedAtMs = Date.now();
+      const serverCreatedAt =
+        event.result.transaction?.created_at ?? new Date(receivedAtMs).toISOString();
+      const skew = computeClockSkewMs(serverCreatedAt, receivedAtMs);
+      setClockSkewMs(skew);
+      setPostSaveUndo({
+        transactionId: event.result.id,
+        version: event.result.version,
+        createdAtIso: serverCreatedAt,
+        clockSkewMs: skew,
+        summaryText: `${formatPaiseToInr(event.payload.fields.amount_paise)} · ${event.payload.fields.description}`,
+      });
+    }
+  }, []);
+
+  const handleConfirmBannerUndo = useCallback(
+    async (reason: string) => {
+      if (postSaveUndo === null) {
+        return;
+      }
+      await executeQuickUndo({
+        client: services.undoFlagClient,
+        transactionId: postSaveUndo.transactionId,
+        expectedVersion: postSaveUndo.version,
+        reason,
+      });
+      setUndoModalOpen(false);
+      setPostSaveUndo(null);
+    },
+    [postSaveUndo, services.undoFlagClient],
+  );
+
+  const handleAppendReceiptToLedgerItem = useCallback(
+    async (item: LedgerItemDto) => {
+      if (profile === null) {
+        return;
+      }
+      const compressed = await captureAndCompressReceipt({
+        source: 'camera',
+        pickerPort: services.imagePicker,
+        manipulatorPort: services.imageManipulator,
+      });
+      if (compressed === null) {
+        return;
+      }
+      await attachReceiptPostSave({
+        rpcClient: services.attachReceiptRpc,
+        storagePort: services.receiptStorage,
+        userId: profile.user_id,
+        transactionId: item.id,
+        expectedVersion: item.version,
+        localFileUri: compressed.uri,
+      });
+    },
+    [
+      profile,
+      services.attachReceiptRpc,
+      services.imageManipulator,
+      services.imagePicker,
+      services.receiptStorage,
+    ],
+  );
+
+  const handleLoadViewerReceipt = useCallback(async (): Promise<string> => {
+    if (profile === null || viewerReceiptPath === null) {
+      throw new Error('Receipt path is unavailable.');
+    }
+    const loaded = await loadReceiptForViewer({
+      userId: profile.user_id,
+      receiptStoragePath: viewerReceiptPath,
+      storagePort: services.receiptStorage,
+      fileStore: services.fileStore,
+      fsPort: services.fileSystem,
+      downloaderPort: services.fileDownloader,
+    });
+    return loaded.uri;
+  }, [
+    profile,
+    services.fileDownloader,
+    services.fileStore,
+    services.fileSystem,
+    services.receiptStorage,
+    viewerReceiptPath,
+  ]);
+
   if (profile === null) {
     return <LoadingScreen message="Loading your profile…" />;
   }
 
   return (
     <View style={styles.shellContainer} testID="authenticated-shell">
+      {postSaveUndo !== null ? (
+        <View style={styles.undoBannerWrapper}>
+          <PostSaveUndoBanner
+            visible
+            createdAtIso={postSaveUndo.createdAtIso}
+            clockSkewMs={postSaveUndo.clockSkewMs}
+            summaryText={postSaveUndo.summaryText}
+            onPressUndo={() => {
+              setUndoModalOpen(true);
+            }}
+            onDismiss={() => setPostSaveUndo(null)}
+            testID="post-save-undo-banner"
+          />
+        </View>
+      ) : null}
+
       <View style={styles.screenContent}>
         {effectiveTab === 'balances' ? (
           <BalancesScreen
-            repository={repository}
+            repository={services.readRepository}
             profile={profile}
             onSignOut={signOut}
             testID="screen-balances"
@@ -159,17 +545,61 @@ function AuthenticatedShell({ repository, role }: AuthenticatedShellProps) {
         ) : null}
 
         {effectiveTab === 'record' ? (
-          <TreasurerRecordPlaceholderScreen testID="screen-record" />
+          <TreasurerManualEntryScreen
+            key={recordFormKey}
+            repository={services.transactionRepository}
+            profile={profile}
+            isOnline={isOnline}
+            initialValues={prefillValues}
+            receiptStoragePath={draftReceipt?.uploadedStoragePath ?? null}
+            localReceiptUri={draftReceipt?.uri ?? null}
+            onSubmitOnline={handleSubmitOnlineWithReceipt}
+            onTransactionSaved={handleTransactionSaved}
+            renderReceiptSection={({ disabled }) => (
+              <ReceiptPickerSection
+                receiptUri={draftReceipt?.uri ?? null}
+                receiptSizeBytes={draftReceipt?.sizeBytes ?? null}
+                isCompressing={isCompressingReceipt}
+                errorMessage={receiptPickerError}
+                disabled={disabled}
+                onPickCamera={() => {
+                  void handlePickReceipt('camera');
+                }}
+                onPickGallery={() => {
+                  void handlePickReceipt('gallery');
+                }}
+                onRemove={() => {
+                  setDraftReceipt(null);
+                  setReceiptPickerError(null);
+                }}
+                testID="manual-entry-receipt-picker"
+              />
+            )}
+            testID="screen-record"
+          />
         ) : null}
 
         {effectiveTab === 'ledger' ? (
-          <LedgerScreen repository={repository} profile={profile} testID="screen-ledger" />
+          <LedgerScreen
+            repository={services.readRepository}
+            profile={profile}
+            onViewReceipt={(storagePath) => {
+              setViewerReceiptPath(storagePath);
+            }}
+            undoFlagClient={services.undoFlagClient}
+            clockSkewMs={clockSkewMs}
+            onAppendReceipt={handleAppendReceiptToLedgerItem}
+            testID="screen-ledger"
+          />
         ) : null}
 
         {effectiveTab === 'maintenance' ? (
           <MaintenanceScreen
-            repository={repository}
+            repository={services.readRepository}
             profile={profile}
+            isOnline={isOnline}
+            onCollectFlat={handleCollectFlat}
+            collectingFlatId={collectingFlatId}
             testID="screen-maintenance"
           />
         ) : null}
@@ -181,27 +611,53 @@ function AuthenticatedShell({ repository, role }: AuthenticatedShellProps) {
         onSelectTab={setActiveTab}
         testID="app-role-tabs"
       />
+
+      <ReceiptViewerModal
+        visible={viewerReceiptPath !== null}
+        onLoadReceipt={viewerReceiptPath !== null ? handleLoadViewerReceipt : undefined}
+        onClose={() => setViewerReceiptPath(null)}
+        testID="app-receipt-viewer-modal"
+      />
+
+      <UndoReasonModal
+        visible={undoModalOpen}
+        entrySummary={postSaveUndo?.summaryText}
+        onConfirmUndo={handleConfirmBannerUndo}
+        onCancel={() => {
+          setUndoModalOpen(false);
+        }}
+        testID="app-post-save-undo-modal"
+      />
     </View>
   );
 }
 
 interface AppContentProps {
   config: MobileRuntimeConfig;
-  repository: MobileReadRepository;
+  services: MobileRuntimeServices;
 }
 
-function AppContent({ config, repository }: AppContentProps) {
+function AppContent({ config, services }: AppContentProps) {
   const { status, profile, isOfflineSession, refreshProfile } = useAuth();
   const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
 
   const wasOnlineRef = useRef<boolean | null>(null);
   const isOfflineSessionRef = useRef(isOfflineSession);
   isOfflineSessionRef.current = isOfflineSession;
 
   useEffect(() => {
+    let active = true;
+    void checkIsOnline().then((online) => {
+      if (active) {
+        setIsOnline(online);
+      }
+    });
+
     const unsubscribe = NetInfo.addEventListener((state) => {
       const isNowOnline = Boolean(state.isConnected && state.isInternetReachable !== false);
+      setIsOnline(isNowOnline);
       const wasOnline = wasOnlineRef.current;
       wasOnlineRef.current = isNowOnline;
 
@@ -213,7 +669,10 @@ function AppContent({ config, repository }: AppContentProps) {
       }
     });
 
-    return unsubscribe;
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [refreshProfile]);
 
   useEffect(() => {
@@ -254,7 +713,13 @@ function AppContent({ config, repository }: AppContentProps) {
       return <PendingApprovalScreen />;
     }
     if (status === 'authenticated' && profile !== null && isActiveUserRole(profile.role)) {
-      return <AuthenticatedShell repository={repository} role={profile.role as ActiveUserRole} />;
+      return (
+        <AuthenticatedShell
+          services={services}
+          role={profile.role as ActiveUserRole}
+          isOnline={isOnline}
+        />
+      );
     }
     return <SignInScreen />;
   };
@@ -297,9 +762,11 @@ export default function App() {
 
       try {
         const executor = await ExpoSqliteExecutor.open();
+        const fileSystem = new ExpoFileSystemPort();
+        const fileStore = new DocumentFileStore(fileSystem);
         const storage = new MobileStorageService({
           executor,
-          fileSystem: new ExpoFileSystemPort(),
+          fileSystem,
         });
         await storage.initialize();
 
@@ -329,11 +796,48 @@ export default function App() {
           isOnline: checkIsOnline,
         });
 
+        const transactionRepository = new TransactionRepository({
+          client: adaptSupabaseTransactionClient(supabaseClient),
+          storage,
+          drafts: new PendingDraftsRepository(executor),
+          isOnline: checkIsOnline,
+        });
+
+        const receiptStorage = createSupabaseReceiptStoragePort(supabaseClient);
+        const attachReceiptRpc = createSupabaseAttachReceiptRpcClient({
+          rpc: async (fn, params) => {
+            const response = await supabaseClient.rpc(fn, params);
+            return {
+              data: response.data,
+              error:
+                response.error !== null
+                  ? {
+                      message: response.error.message,
+                      ...(response.error.code !== undefined ? { code: response.error.code } : {}),
+                    }
+                  : null,
+            };
+          },
+        });
+        const undoFlagClient = adaptSupabaseUndoFlagClient(supabaseClient);
+
         if (!cancelled) {
           setServices({
             storage,
+            fileStore,
+            fileSystem,
             authController,
             readRepository,
+            transactionRepository,
+            receiptStorage,
+            attachReceiptRpc,
+            undoFlagClient,
+            imagePicker: new ExpoImagePickerPort(),
+            imageManipulator: new ExpoImageManipulatorPort(),
+            fileDownloader: new ExpoFileDownloaderPort(),
+            rpcClient: {
+              rpc: (fn, args) => supabaseClient.rpc(fn, args),
+            },
           });
         }
       } catch (err: unknown) {
@@ -362,7 +866,7 @@ export default function App() {
         <LoadingScreen message="Starting Apartment Ledger…" />
       ) : (
         <AuthProvider controller={services.authController}>
-          <AppContent config={config} repository={services.readRepository} />
+          <AppContent config={config} services={services} />
         </AuthProvider>
       )}
     </SafeAreaProvider>
@@ -395,6 +899,10 @@ const styles = StyleSheet.create({
   updateBannerWrapper: {
     paddingHorizontal: SPACING.lg,
     paddingTop: SPACING.md,
+  },
+  undoBannerWrapper: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.sm,
   },
   mainContent: {
     flex: 1,
