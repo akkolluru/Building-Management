@@ -91,6 +91,7 @@ export interface AudioRecorderStatusSnapshot {
   readonly durationMs: number;
   readonly meteringDb?: number | undefined;
   readonly fileSizeBytes?: number | undefined;
+  readonly isFinished?: boolean | undefined;
   readonly hasError?: boolean | undefined;
   readonly error?: string | null | undefined;
   readonly mediaServicesDidReset?: boolean | undefined;
@@ -275,6 +276,44 @@ export function formatRecordingDuration(durationMs: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
+/**
+ * Flattens nested `RecordingOptions` (`android`, `ios`, `web`) for the active platform
+ * to match `expo-audio`'s `createRecordingOptions()` contract before constructing `AudioRecorder`.
+ */
+export function flattenRecordingOptionsForPlatform(
+  options: RecordingOptions,
+  platformOs: string,
+): Partial<RecordingOptions> & Record<string, unknown> {
+  const commonOptions: Record<string, unknown> = {
+    extension: options.extension,
+    sampleRate: options.sampleRate,
+    numberOfChannels: options.numberOfChannels,
+    bitRate: options.bitRate,
+    isMeteringEnabled: options.isMeteringEnabled ?? false,
+  };
+
+  if (platformOs === 'ios') {
+    return {
+      ...commonOptions,
+      ...(options.directory !== undefined ? { directory: options.directory } : {}),
+      ...(options.fileName !== undefined ? { fileName: options.fileName } : {}),
+      ...options.ios,
+    };
+  }
+  if (platformOs === 'android') {
+    return {
+      ...commonOptions,
+      ...(options.directory !== undefined ? { directory: options.directory } : {}),
+      ...(options.fileName !== undefined ? { fileName: options.fileName } : {}),
+      ...options.android,
+    };
+  }
+  return {
+    ...commonOptions,
+    ...options.web,
+  };
+}
+
 type ExpoAudioRecorderInstance = InstanceType<(typeof AudioModule)['AudioRecorder']>;
 
 /**
@@ -285,6 +324,8 @@ export class ExpoAudioRecorderPort implements AudioRecorderPort {
   private recorder: ExpoAudioRecorderInstance | null = null;
   private statusSubscription: { remove(): void } | null = null;
   private pollInterval: ReturnType<typeof setInterval> | null = null;
+  private lastObservedDurationMs = 0;
+  private recordingStartedAtMs = 0;
   private readonly listeners = new Set<(status: AudioRecorderStatusSnapshot) => void>();
 
   async requestPermissions(): Promise<boolean> {
@@ -296,22 +337,33 @@ export class ExpoAudioRecorderPort implements AudioRecorderPort {
   async startRecording(options: RecordingOptions): Promise<void> {
     const validatedOptions = assertSupportedAudioOptions(options);
     const ExpoAudio = await import('expo-audio');
+    const { Platform } = await import('react-native');
 
     await ExpoAudio.setAudioModeAsync({
       allowsRecording: true,
       playsInSilentMode: true,
     });
 
-    const recorder = new ExpoAudio.AudioModule.AudioRecorder(validatedOptions);
+    const flattenedOptions = flattenRecordingOptionsForPlatform(validatedOptions, Platform.OS);
+    const recorder = new ExpoAudio.AudioModule.AudioRecorder(flattenedOptions);
     this.recorder = recorder;
+    this.lastObservedDurationMs = 0;
+    this.recordingStartedAtMs = 0;
 
     this.statusSubscription = recorder.addListener('recordingStatusUpdate', (event) => {
       const status = recorder.getStatus();
+      if (status.durationMillis > this.lastObservedDurationMs) {
+        this.lastObservedDurationMs = status.durationMillis;
+      }
+      const observedDurationMs =
+        status.durationMillis > 0 ? status.durationMillis : this.lastObservedDurationMs;
+
       this.emitStatus({
         isRecording: status.isRecording,
-        durationMs: status.durationMillis,
+        durationMs: observedDurationMs,
         meteringDb: status.metering,
         fileSizeBytes: status.fileSize,
+        isFinished: event.isFinished,
         hasError: event.hasError,
         error: event.error,
         mediaServicesDidReset: event.mediaServicesDidReset ?? status.mediaServicesDidReset,
@@ -319,6 +371,7 @@ export class ExpoAudioRecorderPort implements AudioRecorderPort {
     });
 
     await recorder.prepareToRecordAsync(validatedOptions);
+    this.recordingStartedAtMs = Date.now();
     recorder.record({ forDuration: MAX_RECORDING_DURATION_MS / 1000 });
 
     this.startPolling(recorder);
@@ -334,6 +387,9 @@ export class ExpoAudioRecorderPort implements AudioRecorderPort {
 
     try {
       const statusBeforeStop = recorder.getStatus();
+      if (statusBeforeStop.durationMillis > this.lastObservedDurationMs) {
+        this.lastObservedDurationMs = statusBeforeStop.durationMillis;
+      }
       await recorder.stop();
       const statusAfterStop = recorder.getStatus();
       const rawUri = statusAfterStop.url ?? recorder.uri ?? statusBeforeStop.url;
@@ -350,7 +406,17 @@ export class ExpoAudioRecorderPort implements AudioRecorderPort {
       const fileSize = outputFile.exists && outputFile.size > 0
         ? outputFile.size
         : Math.max(statusAfterStop.fileSize, statusBeforeStop.fileSize);
-      const durationMs = Math.max(statusAfterStop.durationMillis, statusBeforeStop.durationMillis);
+
+      const reportedDurationMs = Math.max(
+        this.lastObservedDurationMs,
+        statusBeforeStop.durationMillis,
+        statusAfterStop.durationMillis,
+      );
+      const wallClockElapsedMsFallbackIfZero =
+        reportedDurationMs > 0 || this.recordingStartedAtMs === 0
+          ? 0
+          : Math.max(0, Date.now() - this.recordingStartedAtMs);
+      const durationMs = Math.max(reportedDurationMs, wallClockElapsedMsFallbackIfZero);
 
       return {
         uri: validUri,
@@ -360,6 +426,8 @@ export class ExpoAudioRecorderPort implements AudioRecorderPort {
       };
     } finally {
       this.recorder = null;
+      this.lastObservedDurationMs = 0;
+      this.recordingStartedAtMs = 0;
       await this.resetAudioModeSafe();
     }
   }
@@ -368,6 +436,8 @@ export class ExpoAudioRecorderPort implements AudioRecorderPort {
     const recorder = this.recorder;
     this.stopPollingAndSubscriptions();
     this.recorder = null;
+    this.lastObservedDurationMs = 0;
+    this.recordingStartedAtMs = 0;
 
     if (!recorder) {
       return;
@@ -409,9 +479,14 @@ export class ExpoAudioRecorderPort implements AudioRecorderPort {
     this.stopPollingOnly();
     this.pollInterval = setInterval(() => {
       const status = recorder.getStatus();
+      if (status.durationMillis > this.lastObservedDurationMs) {
+        this.lastObservedDurationMs = status.durationMillis;
+      }
+      const observedDurationMs =
+        status.durationMillis > 0 ? status.durationMillis : this.lastObservedDurationMs;
       this.emitStatus({
         isRecording: status.isRecording,
-        durationMs: status.durationMillis,
+        durationMs: observedDurationMs,
         meteringDb: status.metering,
         fileSizeBytes: status.fileSize,
         mediaServicesDidReset: status.mediaServicesDidReset,
@@ -526,6 +601,7 @@ export class InMemoryAudioRecorderPort implements AudioRecorderPort {
       durationMs: status.durationMs ?? this.currentDurationMs,
       meteringDb: status.meteringDb,
       fileSizeBytes: status.fileSizeBytes ?? this.currentSizeBytes,
+      isFinished: status.isFinished,
       hasError: status.hasError,
       error: status.error,
       mediaServicesDidReset: status.mediaServicesDidReset,
@@ -661,6 +737,8 @@ export class VoiceRecordingController {
   private maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
   private inFlightStop: Promise<VoiceStopResult> | null = null;
   private startSequence = 0;
+  private lastObservedElapsedMs = 0;
+  private startedAtMs = 0;
 
   private snapshot: VoiceRecordingSnapshot;
 
@@ -745,6 +823,8 @@ export class VoiceRecordingController {
         return { started: false, reason: 'error', errorMessage: 'Recording start was cancelled' };
       }
 
+      this.lastObservedElapsedMs = 0;
+      this.startedAtMs = Date.now();
       this.maxDurationTimer = setTimeout(() => {
         void this.triggerAutoStop();
       }, this.maxDurationMs);
@@ -761,6 +841,8 @@ export class VoiceRecordingController {
       return { started: true };
     } catch (error) {
       this.clearStatusAndTimer();
+      this.lastObservedElapsedMs = 0;
+      this.startedAtMs = 0;
       if (error instanceof VoiceRecordingError && error.code === 'FORBIDDEN_AUDIO_FORMAT') {
         throw error;
       }
@@ -774,10 +856,14 @@ export class VoiceRecordingController {
   }
 
   async stop(): Promise<VoiceStopResult> {
+    if (this.snapshot.state === 'starting') {
+      await this.cancel();
+      return { status: 'noop' };
+    }
     if (this.inFlightStop !== null) {
       return this.inFlightStop;
     }
-    if (this.snapshot.state !== 'recording' && this.snapshot.state !== 'starting') {
+    if (this.snapshot.state !== 'recording') {
       return { status: 'noop' };
     }
     return this.finalizeRecording(false);
@@ -789,7 +875,7 @@ export class VoiceRecordingController {
    */
   async handleInterruption(): Promise<VoiceStopResult> {
     if (this.inFlightStop !== null) {
-      return this.inFlightStop;
+      return { status: 'noop' };
     }
     if (this.snapshot.state !== 'recording') {
       return { status: 'noop' };
@@ -800,6 +886,8 @@ export class VoiceRecordingController {
   async cancel(): Promise<void> {
     this.startSequence += 1;
     this.clearStatusAndTimer();
+    this.lastObservedElapsedMs = 0;
+    this.startedAtMs = 0;
 
     if (this.inFlightStop !== null) {
       try {
@@ -824,6 +912,8 @@ export class VoiceRecordingController {
   dispose(): void {
     this.startSequence += 1;
     this.clearStatusAndTimer();
+    this.lastObservedElapsedMs = 0;
+    this.startedAtMs = 0;
     this.subscribers.clear();
   }
 
@@ -837,7 +927,12 @@ export class VoiceRecordingController {
       return;
     }
 
-    const elapsedMs = Math.max(0, Math.min(this.maxDurationMs, status.durationMs));
+    if (status.durationMs > this.lastObservedElapsedMs) {
+      this.lastObservedElapsedMs = status.durationMs;
+    }
+    const observedElapsedMs =
+      status.durationMs > 0 ? status.durationMs : this.lastObservedElapsedMs;
+    const elapsedMs = Math.max(0, Math.min(this.maxDurationMs, observedElapsedMs));
     const nextLevel = normalizeMeteringDb(status.meteringDb);
     const nextBars = [...this.snapshot.meteringLevels.slice(1), nextLevel];
 
@@ -850,7 +945,7 @@ export class VoiceRecordingController {
       errorMessage: null,
     });
 
-    if (status.durationMs >= this.maxDurationMs) {
+    if (status.isFinished || observedElapsedMs >= this.maxDurationMs) {
       void this.triggerAutoStop();
     }
   }
@@ -886,12 +981,22 @@ export class VoiceRecordingController {
         const stopped = await this.port.stopRecording();
         assertSupportedAudioUri(stopped.uri);
 
-        if (stopped.durationMs < this.minDurationMs) {
+        const wallClockElapsedMsFallbackIfZero =
+          stopped.durationMs > 0 || this.startedAtMs === 0
+            ? 0
+            : Math.max(0, Date.now() - this.startedAtMs);
+        const effectiveDurationMs = Math.max(
+          stopped.durationMs,
+          this.lastObservedElapsedMs,
+          wallClockElapsedMsFallbackIfZero,
+        );
+
+        if (effectiveDurationMs < this.minDurationMs) {
           await this.safeDeleteTempFile(stopped.uri);
           this.updateSnapshot(this.createIdleSnapshot(null));
           return {
             status: 'discarded_too_short',
-            durationMs: stopped.durationMs,
+            durationMs: effectiveDurationMs,
           };
         }
 
@@ -916,7 +1021,7 @@ export class VoiceRecordingController {
         return {
           status: 'completed',
           uri: stopped.uri,
-          durationMs: stopped.durationMs,
+          durationMs: effectiveDurationMs,
           sizeBytes: stopped.sizeBytes,
           mimeType: stopped.mimeType,
           autoStopped: isAutoStop,
@@ -937,6 +1042,8 @@ export class VoiceRecordingController {
         };
       } finally {
         this.inFlightStop = null;
+        this.lastObservedElapsedMs = 0;
+        this.startedAtMs = 0;
       }
     })();
 

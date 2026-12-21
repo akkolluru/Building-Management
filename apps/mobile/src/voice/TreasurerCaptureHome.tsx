@@ -475,14 +475,20 @@ export function TreasurerCaptureHome({
     [audioCopier, fileStore, generateUuid, onVoiceDraftCaptured, referenceDateIst, repository, userId],
   );
 
+  const handleStopOutcomeRef = useRef(handleStopOutcome);
+  handleStopOutcomeRef.current = handleStopOutcome;
+
+  const onAutoStopFeedbackRef = useRef(onAutoStopFeedback);
+  onAutoStopFeedbackRef.current = onAutoStopFeedback;
+
   useEffect(() => {
     mountedRef.current = true;
     const controller = new VoiceRecordingController({
       port: recorderPort,
       deleteTempFile: (uri) => audioCopier.deleteIfExists(uri),
-      onAutoStopFeedback,
+      onAutoStopFeedback: () => onAutoStopFeedbackRef.current?.(),
       onAutoStop: async (result) => {
-        await handleStopOutcome(result);
+        await handleStopOutcomeRef.current(result);
       },
       onStateChange: (snapshot) => {
         if (mountedRef.current) {
@@ -495,7 +501,9 @@ export function TreasurerCaptureHome({
 
     const appStateSubscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
-        void controller.handleInterruption().then((result) => handleStopOutcome(result));
+        void controller
+          .handleInterruption()
+          .then((result) => handleStopOutcomeRef.current(result));
       }
     });
 
@@ -505,7 +513,7 @@ export function TreasurerCaptureHome({
       controller.dispose();
       controllerRef.current = null;
     };
-  }, [audioCopier, handleStopOutcome, onAutoStopFeedback, recorderPort]);
+  }, [recorderPort, audioCopier]);
 
   const handleToggleRecording = useCallback(() => {
     const controller = controllerRef.current;
@@ -518,12 +526,12 @@ export function TreasurerCaptureHome({
 
     const currentState = controller.getSnapshot().state;
     if (currentState === 'recording' || currentState === 'starting') {
-      void controller.stop().then((result) => handleStopOutcome(result));
+      void controller.stop().then((result) => handleStopOutcomeRef.current(result));
       return;
     }
 
     void controller.start();
-  }, [handleStopOutcome]);
+  }, []);
 
   const handleCancelRecording = useCallback(() => {
     const controller = controllerRef.current;

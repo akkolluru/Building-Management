@@ -309,4 +309,168 @@ describe('MOB-10 TreasurerCaptureHome controller & offline persistence integrati
     expect(homeEl.props.userId).toBe('treasurer-1');
     expect(homeEl.props.pendingDraftsCount).toBe(1);
   });
+
+  it('does not dispose active VoiceRecordingController when callback or isOnline props change on re-render', async () => {
+    const executor = new InMemorySqliteExecutor();
+    const fs = new InMemoryFileSystemPort('file:///app-sandbox/documents/');
+    const fileStore = new DocumentFileStore(fs);
+    const storage = new MobileStorageService({ executor, fileStore, fileSystem: fs });
+    await storage.initialize();
+    const audioCopier = new InMemoryAudioFileCopierPort(fs);
+    const recorderPort = new InMemoryAudioRecorderPort({
+      defaultOutputUri: 'file:///app-sandbox/tmp/rerender-test.m4a',
+      defaultStopDurationMs: 3_200,
+      defaultStopSizeBytes: 19_200,
+    });
+    audioCopier.registerSourceFile('file:///app-sandbox/tmp/rerender-test.m4a', 19_200);
+
+    // Minimal deterministic React hook runner for TreasurerCaptureHome lifecycle testing
+    const internals = (
+      React as unknown as {
+        __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown };
+      }
+    ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+
+    const states: unknown[] = [];
+    const refs: Array<{ current: unknown }> = [];
+    const callbacks: Array<{ fn: unknown; deps: readonly unknown[] }> = [];
+    const effects: Array<{
+      deps: readonly unknown[] | undefined;
+      cleanup: (() => void) | void;
+    }> = [];
+    let pendingEffects: Array<{ index: number; create: () => (() => void) | void }> = [];
+    let hookIndex = 0;
+
+    function depsEqual(
+      a: readonly unknown[] | undefined,
+      b: readonly unknown[] | undefined,
+    ): boolean {
+      if (a === undefined || b === undefined || a.length !== b.length) {
+        return false;
+      }
+      return a.every((val, idx) => Object.is(val, b[idx]));
+    }
+
+    const dispatcher = {
+      useState<T>(initial: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void] {
+        const idx = hookIndex++;
+        if (!(idx in states)) {
+          states[idx] = typeof initial === 'function' ? (initial as () => T)() : initial;
+        }
+        const setState = (next: T | ((prev: T) => T)) => {
+          states[idx] =
+            typeof next === 'function'
+              ? (next as (prev: T) => T)(states[idx] as T)
+              : next;
+        };
+        return [states[idx] as T, setState];
+      },
+      useRef<T>(initial: T): { current: T } {
+        const idx = hookIndex++;
+        if (!(idx in refs)) {
+          refs[idx] = { current: initial };
+        }
+        return refs[idx] as { current: T };
+      },
+      useCallback<T>(fn: T, deps: readonly unknown[]): T {
+        const idx = hookIndex++;
+        const prev = callbacks[idx];
+        if (!prev || !depsEqual(prev.deps, deps)) {
+          callbacks[idx] = { fn, deps };
+        }
+        return callbacks[idx]!.fn as T;
+      },
+      useEffect(create: () => (() => void) | void, deps?: readonly unknown[]): void {
+        const idx = hookIndex++;
+        const prev = effects[idx];
+        if (!prev || !depsEqual(prev.deps, deps)) {
+          effects[idx] = { deps, cleanup: prev?.cleanup };
+          pendingEffects.push({ index: idx, create });
+        }
+      },
+    };
+
+    const renderHome = (props: React.ComponentProps<typeof TreasurerCaptureHome>) => {
+      const prevH = internals.H;
+      internals.H = dispatcher;
+      hookIndex = 0;
+      pendingEffects = [];
+      let tree: React.ReactElement | null;
+      try {
+        tree = TreasurerCaptureHome(props);
+      } finally {
+        internals.H = prevH;
+      }
+      for (const eff of pendingEffects) {
+        const prevCleanup = effects[eff.index]?.cleanup;
+        if (typeof prevCleanup === 'function') {
+          prevCleanup();
+        }
+        effects[eff.index]!.cleanup = eff.create();
+      }
+      return tree;
+    };
+
+    const unmountAll = () => {
+      for (const eff of effects) {
+        if (eff !== undefined && typeof eff.cleanup === 'function') {
+          eff.cleanup();
+        }
+      }
+    };
+
+    const firstVoiceCb = vi.fn();
+    const secondVoiceCb = vi.fn();
+
+    const firstTree = renderHome({
+      userId: 'treasurer-1',
+      repository: storage.drafts,
+      fileStore,
+      audioCopier,
+      recorderPort,
+      isOnline: true,
+      pendingDraftsCount: 0,
+      onVoiceDraftCaptured: firstVoiceCb,
+      onTextDraftCaptured: vi.fn(),
+      onOpenManualForm: vi.fn(),
+      onAutoStopFeedback: () => {},
+    });
+
+    const firstMic = findByTestId(collectElements(firstTree), 'voice-capture-mic-btn');
+    (firstMic?.props.onPress as () => void)();
+    // Wait for async start() (requestPermissions + startRecording) to transition to recording
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(recorderPort.active).toBe(true);
+    expect(recorderPort.startCalls).toBe(1);
+
+    // Re-render with changed isOnline, pendingDraftsCount, and brand-new inline callbacks
+    const secondTree = renderHome({
+      userId: 'treasurer-1',
+      repository: storage.drafts,
+      fileStore,
+      audioCopier,
+      recorderPort,
+      isOnline: false,
+      pendingDraftsCount: 2,
+      onVoiceDraftCaptured: secondVoiceCb,
+      onTextDraftCaptured: vi.fn(),
+      onOpenManualForm: vi.fn(),
+      onAutoStopFeedback: () => {},
+    });
+
+    // Active recording MUST NOT be disposed or cancelled on re-render
+    expect(recorderPort.active).toBe(true);
+    expect(recorderPort.cancelCalls).toBe(0);
+    expect(recorderPort.startCalls).toBe(1);
+
+    // Stop recording and verify the latest callback receives the captured draft
+    const secondMic = findByTestId(collectElements(secondTree), 'voice-capture-mic-btn');
+    (secondMic?.props.onPress as () => void)();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(firstVoiceCb).not.toHaveBeenCalled();
+    expect(secondVoiceCb).toHaveBeenCalledTimes(1);
+    unmountAll();
+  });
 });

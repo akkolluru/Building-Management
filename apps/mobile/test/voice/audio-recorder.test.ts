@@ -12,8 +12,10 @@ import {
   VoiceRecordingError,
   assertSupportedAudioOptions,
   assertSupportedAudioUri,
+  flattenRecordingOptionsForPlatform,
   formatRecordingDuration,
   normalizeMeteringDb,
+  type AudioRecorderPort,
 } from '../../src/voice/audio-recorder.js';
 
 describe('MOB-10 canonical .m4a recording options & format validation', () => {
@@ -251,6 +253,178 @@ describe('MOB-10 VoiceRecordingController state machine', () => {
     });
     expect(port.startCalls).toBe(0);
     expect(controller.getSnapshot().state).toBe('error');
+    controller.dispose();
+  });
+
+  it('flattens platform-specific recording options before constructing AudioModule.AudioRecorder', () => {
+    const androidFlat = flattenRecordingOptionsForPlatform(
+      CANONICAL_M4A_RECORDING_OPTIONS,
+      'android',
+    );
+    expect(androidFlat).toMatchObject({
+      extension: '.m4a',
+      sampleRate: 22_050,
+      numberOfChannels: 1,
+      bitRate: 48_000,
+      isMeteringEnabled: true,
+      directory: 'document',
+      outputFormat: 'mpeg4',
+      audioEncoder: 'aac',
+    });
+    expect('android' in androidFlat).toBe(false);
+    expect('ios' in androidFlat).toBe(false);
+
+    const iosFlat = flattenRecordingOptionsForPlatform(CANONICAL_M4A_RECORDING_OPTIONS, 'ios');
+    expect(iosFlat).toMatchObject({
+      extension: '.m4a',
+      outputFormat: 'aac ',
+      audioQuality: 64,
+    });
+    expect('ios' in iosFlat).toBe(false);
+
+    const webFlat = flattenRecordingOptionsForPlatform(CANONICAL_M4A_RECORDING_OPTIONS, 'web');
+    expect(webFlat).toMatchObject({
+      mimeType: 'audio/mp4',
+      bitsPerSecond: 48_000,
+    });
+    expect('web' in webFlat).toBe(false);
+  });
+
+  it('preserves 60s duration when native forDuration auto-stop resets durationMillis to 0', async () => {
+    vi.useFakeTimers();
+    const port = new InMemoryAudioRecorderPort({
+      defaultStopDurationMs: 0,
+      defaultStopSizeBytes: 360_000,
+    });
+    const onAutoStopFeedback = vi.fn();
+    const onAutoStop = vi.fn();
+    const controller = new VoiceRecordingController({
+      port,
+      onAutoStopFeedback,
+      onAutoStop,
+    });
+
+    await controller.start();
+    // Simulate polling updates near 60s, followed by native forDuration isFinished resetting durationMs to 0
+    port.simulateStatus({ isRecording: true, durationMs: 59_500, fileSizeBytes: 355_000 });
+    port.simulateStatus({ isRecording: false, durationMs: 0, isFinished: true, fileSizeBytes: 360_000 });
+
+    await vi.runAllTimersAsync();
+
+    expect(port.stopCalls).toBe(1);
+    expect(onAutoStopFeedback).toHaveBeenCalledTimes(1);
+    expect(onAutoStop).toHaveBeenCalledWith({
+      status: 'completed',
+      uri: 'file:///app-sandbox/tmp/recording-001.m4a',
+      durationMs: 59_500,
+      sizeBytes: 360_000,
+      mimeType: CANONICAL_M4A_MIME_TYPE,
+      autoStopped: true,
+    });
+
+    // Also verify wall-clock elapsed fallback when zero status updates arrived before 60s timer
+    const silentPort = new InMemoryAudioRecorderPort({
+      defaultStopDurationMs: 0,
+      defaultStopSizeBytes: 350_000,
+    });
+    const onSilentAutoStop = vi.fn();
+    const silentController = new VoiceRecordingController({
+      port: silentPort,
+      onAutoStop: onSilentAutoStop,
+    });
+    await silentController.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(onSilentAutoStop).toHaveBeenCalledWith({
+      status: 'completed',
+      uri: 'file:///app-sandbox/tmp/recording-001.m4a',
+      durationMs: 60_000,
+      sizeBytes: 350_000,
+      mimeType: CANONICAL_M4A_MIME_TYPE,
+      autoStopped: true,
+    });
+
+    controller.dispose();
+    silentController.dispose();
+  });
+
+  it('returns noop on concurrent handleInterruption() while stop() is already in flight (no double outcome)', async () => {
+    let resolveStop!: (value: { uri: string; durationMs: number; sizeBytes: number; mimeType: string }) => void;
+    const deferredStop = new Promise<{ uri: string; durationMs: number; sizeBytes: number; mimeType: string }>(
+      (resolve) => {
+        resolveStop = resolve;
+      },
+    );
+
+    const port: AudioRecorderPort = {
+      requestPermissions: async () => true,
+      startRecording: async () => {},
+      stopRecording: () => deferredStop,
+      cancelRecording: async () => {},
+      subscribeStatus: () => () => {},
+    };
+
+    const controller = new VoiceRecordingController({ port });
+    await controller.start();
+
+    const stopPromise = controller.stop();
+    const interruptionPromise = controller.handleInterruption();
+
+    expect(await interruptionPromise).toEqual({ status: 'noop' });
+
+    resolveStop({
+      uri: 'file:///app-sandbox/tmp/concurrent.m4a',
+      durationMs: 4_000,
+      sizeBytes: 24_000,
+      mimeType: CANONICAL_M4A_MIME_TYPE,
+    });
+
+    expect(await stopPromise).toEqual({
+      status: 'completed',
+      uri: 'file:///app-sandbox/tmp/concurrent.m4a',
+      durationMs: 4_000,
+      sizeBytes: 24_000,
+      mimeType: CANONICAL_M4A_MIME_TYPE,
+      autoStopped: false,
+    });
+    controller.dispose();
+  });
+
+  it('cancels cleanly and returns noop when stop() or toggle() is called during starting state', async () => {
+    let resolvePermission!: (granted: boolean) => void;
+    const permissionPromise = new Promise<boolean>((resolve) => {
+      resolvePermission = resolve;
+    });
+
+    const stopRecording = vi.fn(async () => ({
+      uri: 'file:///app-sandbox/tmp/never.m4a',
+      durationMs: 0,
+      sizeBytes: 0,
+      mimeType: CANONICAL_M4A_MIME_TYPE,
+    }));
+    const cancelRecording = vi.fn(async () => {});
+
+    const port: AudioRecorderPort = {
+      requestPermissions: () => permissionPromise,
+      startRecording: async () => {},
+      stopRecording,
+      cancelRecording,
+      subscribeStatus: () => () => {},
+    };
+
+    const controller = new VoiceRecordingController({ port });
+    const startPromise = controller.start();
+    expect(controller.getSnapshot().state).toBe('starting');
+
+    const toggleStopResult = await controller.toggle();
+    expect(toggleStopResult).toEqual({ status: 'noop' });
+    expect(stopRecording).not.toHaveBeenCalled();
+    expect(cancelRecording).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().state).toBe('idle');
+
+    resolvePermission(true);
+    await startPromise;
+    expect(controller.getSnapshot().state).toBe('idle');
     controller.dispose();
   });
 });
