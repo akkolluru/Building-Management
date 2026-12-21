@@ -286,11 +286,16 @@ export function TransactionEditorForm({
   const resolvedAllocations: MaintenanceAllocationInput[] =
     allocationPreview && allocationPreview.ok ? allocationPreview.allocations : [];
 
-  const executeSubmit = async (payload: TransactionEditorSubmitPayload) => {
-    if (submitInFlightRef.current) {
-      return;
+  const executeSubmit = async (
+    payload: TransactionEditorSubmitPayload,
+    alreadyAcquiredLock = false,
+  ) => {
+    if (!alreadyAcquiredLock) {
+      if (submitInFlightRef.current) {
+        return;
+      }
+      submitInFlightRef.current = true;
     }
-    submitInFlightRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     setPendingGuardrail(null);
@@ -318,95 +323,100 @@ export function TransactionEditorForm({
     if (submitInFlightRef.current || submitting) {
       return;
     }
+    submitInFlightRef.current = true;
 
-    setSubmitError(null);
+    try {
+      setSubmitError(null);
 
-    const built = buildCreateTransactionPayload({
-      form: {
-        type: form.type,
-        transferDirection: form.type === 'transfer' ? form.transferDirection : null,
-        paymentMode: form.type === 'transfer' ? null : form.paymentMode,
-        amountInput: form.amountInput,
-        categoryId: form.type === 'transfer' ? null : form.categoryId,
-        description: form.description,
-        transactionDate: form.transactionDate,
-        flatId: isMonthlyMaintenance ? form.flatId : null,
-        allocations: resolvedAllocations,
-        receiptStoragePath: receiptStoragePath ?? initialValues?.receiptStoragePath ?? null,
-      },
-      categories,
-      role,
-      todayIst,
-      openingBalanceDate: appSettings.opening_balance_date,
-      isOffline: !isOnline,
-    });
-
-    if (!built.ok) {
-      setFieldErrors(built.fieldErrors);
-      setSubmitError(built.summaryError);
-      return;
-    }
-
-    if (isMonthlyMaintenance && isOnline && allocationPreview && !allocationPreview.ok) {
-      setFieldErrors({ allocations: allocationPreview.errorMessage });
-      setSubmitError(allocationPreview.errorMessage);
-      return;
-    }
-
-    setFieldErrors({});
-
-    const warnings: string[] = [];
-    const highAmountCheck = evaluateHighAmountGuardrail(
-      built.p_fields.amount_paise,
-      appSettings.high_amount_warning_paise,
-    );
-    if (highAmountCheck.triggered && highAmountCheck.message) {
-      warnings.push(highAmountCheck.message);
-    }
-
-    let duplicateTriggered = false;
-    if (onCheckNearDuplicate) {
-      try {
-        const dupResult = await onCheckNearDuplicate({
-          amount_paise: built.p_fields.amount_paise,
-          type: built.p_fields.type,
-          payment_mode: built.p_fields.payment_mode,
-          transaction_date: built.p_fields.transaction_date,
-        });
-        if (dupResult.isDuplicate && dupResult.message) {
-          duplicateTriggered = true;
-          warnings.push(dupResult.message);
-        }
-      } catch {
-        // Non-blocking fallback: do not block saving if duplicate lookup fails unexpectedly
-      }
-    }
-
-    const payload: TransactionEditorSubmitPayload = {
-      clientRequestId,
-      fields: built.p_fields,
-      allocations: built.p_allocations,
-      categorySlug: selectedCategory?.slug ?? null,
-      flatId: isMonthlyMaintenance ? form.flatId : null,
-      flatNumber: isMonthlyMaintenance ? (selectedFlat?.flat_number ?? null) : null,
-      selectedMonths: isMonthlyMaintenance ? [...form.selectedMonths] : [],
-      guardrailsConfirmed: {
-        highAmount: highAmountCheck.triggered,
-        nearDuplicate: duplicateTriggered,
-      },
-    };
-
-    if (warnings.length > 0) {
-      setPendingGuardrail({
-        payload,
-        warnings,
-        highAmount: highAmountCheck.triggered,
-        nearDuplicate: duplicateTriggered,
+      const built = buildCreateTransactionPayload({
+        form: {
+          type: form.type,
+          transferDirection: form.type === 'transfer' ? form.transferDirection : null,
+          paymentMode: form.type === 'transfer' ? null : form.paymentMode,
+          amountInput: form.amountInput,
+          categoryId: form.type === 'transfer' ? null : form.categoryId,
+          description: form.description,
+          transactionDate: form.transactionDate,
+          flatId: isMonthlyMaintenance ? form.flatId : null,
+          allocations: resolvedAllocations,
+          receiptStoragePath: receiptStoragePath ?? initialValues?.receiptStoragePath ?? null,
+        },
+        categories,
+        role,
+        todayIst,
+        openingBalanceDate: appSettings.opening_balance_date,
+        isOffline: !isOnline,
       });
-      return;
-    }
 
-    await executeSubmit(payload);
+      if (!built.ok) {
+        setFieldErrors(built.fieldErrors);
+        setSubmitError(built.summaryError);
+        return;
+      }
+
+      if (isMonthlyMaintenance && isOnline && allocationPreview && !allocationPreview.ok) {
+        setFieldErrors({ allocations: allocationPreview.errorMessage });
+        setSubmitError(allocationPreview.errorMessage);
+        return;
+      }
+
+      setFieldErrors({});
+
+      const warnings: string[] = [];
+      const highAmountCheck = evaluateHighAmountGuardrail(
+        built.p_fields.amount_paise,
+        appSettings.high_amount_warning_paise,
+      );
+      if (highAmountCheck.triggered && highAmountCheck.message) {
+        warnings.push(highAmountCheck.message);
+      }
+
+      let duplicateTriggered = false;
+      if (onCheckNearDuplicate) {
+        try {
+          const dupResult = await onCheckNearDuplicate({
+            amount_paise: built.p_fields.amount_paise,
+            type: built.p_fields.type,
+            payment_mode: built.p_fields.payment_mode,
+            transaction_date: built.p_fields.transaction_date,
+          });
+          if (dupResult.isDuplicate && dupResult.message) {
+            duplicateTriggered = true;
+            warnings.push(dupResult.message);
+          }
+        } catch {
+          // Non-blocking fallback: do not block saving if duplicate lookup fails unexpectedly
+        }
+      }
+
+      const payload: TransactionEditorSubmitPayload = {
+        clientRequestId,
+        fields: built.p_fields,
+        allocations: built.p_allocations,
+        categorySlug: selectedCategory?.slug ?? null,
+        flatId: isMonthlyMaintenance ? form.flatId : null,
+        flatNumber: isMonthlyMaintenance ? (selectedFlat?.flat_number ?? null) : null,
+        selectedMonths: isMonthlyMaintenance ? [...form.selectedMonths] : [],
+        guardrailsConfirmed: {
+          highAmount: highAmountCheck.triggered,
+          nearDuplicate: duplicateTriggered,
+        },
+      };
+
+      if (warnings.length > 0) {
+        setPendingGuardrail({
+          payload,
+          warnings,
+          highAmount: highAmountCheck.triggered,
+          nearDuplicate: duplicateTriggered,
+        });
+        return;
+      }
+
+      await executeSubmit(payload, true);
+    } finally {
+      submitInFlightRef.current = false;
+    }
   };
 
   const resolvedSubmitLabel = submitting

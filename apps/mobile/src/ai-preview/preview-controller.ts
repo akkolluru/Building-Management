@@ -442,9 +442,9 @@ export async function confirmDraftEntry(
   }
 
   const resolvedReceiptPath =
-    input.receiptStoragePath !== undefined
+    input.receiptStoragePath !== undefined && input.receiptStoragePath !== null
       ? input.receiptStoragePath
-      : submitPayload.fields.receipt_storage_path;
+      : (submitPayload.fields.receipt_storage_path ?? entry.uploaded_receipt_path ?? null);
 
   const confirmedDiff = buildConfirmedDiff(entry.parsed_entry, submitPayload);
 

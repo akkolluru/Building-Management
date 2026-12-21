@@ -259,6 +259,15 @@ export async function discardPendingDraft({
   }
 
   const entries = await draftsRepo.listEntriesByDraft(userId, draftId);
+  const hasProtectedEntry = entries.some(
+    (entry) => entry.status === 'confirmed' || entry.status === 'submitting',
+  );
+  if (hasProtectedEntry) {
+    throw new Error(
+      'Cannot discard a draft that has confirmed or submitting entries. Skip remaining entries instead.',
+    );
+  }
+
   const fileUris = new Set<string>();
   if (draft.local_audio_uri && draft.local_audio_uri.trim().length > 0) {
     fileUris.add(draft.local_audio_uri);

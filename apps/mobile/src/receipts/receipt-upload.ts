@@ -1,4 +1,4 @@
-import { STORAGE_OBJECT_NOT_FOUND } from '@repo/shared';
+import { MAX_RECEIPT_BYTES, STORAGE_OBJECT_NOT_FOUND } from '@repo/shared';
 import { assertNonEmptyString, assertValidUserId } from '../storage/validation.js';
 
 export const RECEIPTS_BUCKET = 'receipts' as const;
@@ -6,6 +6,43 @@ export const RECEIPT_CONTENT_TYPE = 'image/jpeg' as const;
 
 const UUID_PATTERN =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const UNSAFE_STORAGE_PATH_PATTERN = /\.\.|\\|%2e/i;
+
+export function validateReceiptStoragePath(path: string): string {
+  if (typeof path !== 'string' || path.trim().length === 0) {
+    throw new ReceiptUploadError(
+      'INVALID_INPUT',
+      'Receipt storage path must be a non-empty string',
+    );
+  }
+  const trimmed = path.trim();
+  if (UNSAFE_STORAGE_PATH_PATTERN.test(trimmed)) {
+    throw new ReceiptUploadError(
+      'INVALID_INPUT',
+      `Receipt storage path contains forbidden traversal characters: "${trimmed}"`,
+    );
+  }
+  return trimmed;
+}
+
+export function validateReceiptUploadBuffer(buffer: ArrayBuffer): void {
+  if (buffer.byteLength <= 0) {
+    throw new ReceiptUploadError('INVALID_INPUT', 'Receipt file is empty (0 bytes).');
+  }
+  if (buffer.byteLength > MAX_RECEIPT_BYTES) {
+    throw new ReceiptUploadError(
+      'INVALID_INPUT',
+      `Receipt file exceeds maximum allowed size of ${String(MAX_RECEIPT_BYTES)} bytes.`,
+    );
+  }
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 3 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) {
+    throw new ReceiptUploadError(
+      'INVALID_INPUT',
+      'Receipt file is not a valid JPEG image (missing JPEG magic-byte header).',
+    );
+  }
+}
 
 export type ReceiptUploadErrorCode = 'INVALID_INPUT' | 'UPLOAD_FAILED' | 'SIGNED_URL_FAILED';
 
@@ -54,7 +91,7 @@ export function buildReceiptStoragePath(userId: string, uploadUuid: string): str
       `uploadUuid must be a valid UUID (received "${String(uploadUuid)}")`,
     );
   }
-  return `${safeUserId}/${uploadUuid}.jpg`;
+  return validateReceiptStoragePath(`${safeUserId}/${uploadUuid}.jpg`);
 }
 
 export interface UploadReceiptPhotoParams {
@@ -241,13 +278,15 @@ export function createSupabaseReceiptStoragePort(
 ): SupabaseReceiptStoragePort {
   return {
     async upload(path, fileUri, options) {
+      const safePath = validateReceiptStoragePath(path);
       const FileSystem = await import('expo-file-system');
       const localFile = new FileSystem.File(fileUri);
       const buffer = await localFile.arrayBuffer();
+      validateReceiptUploadBuffer(buffer);
 
       const { data, error } = await supabaseClient.storage
         .from(RECEIPTS_BUCKET)
-        .upload(path, buffer, {
+        .upload(safePath, buffer, {
           upsert: options.upsert,
           contentType: options.contentType,
         });
@@ -255,7 +294,7 @@ export function createSupabaseReceiptStoragePort(
       if (error || !data) {
         throw new ReceiptUploadError(
           'UPLOAD_FAILED',
-          error?.message ?? `Failed to upload receipt to ${path}`,
+          error?.message ?? `Failed to upload receipt to ${safePath}`,
           { cause: error },
         );
       }
@@ -264,14 +303,15 @@ export function createSupabaseReceiptStoragePort(
     },
 
     async createSignedUrl(path, expiresInSeconds) {
+      const safePath = validateReceiptStoragePath(path);
       const { data, error } = await supabaseClient.storage
         .from(RECEIPTS_BUCKET)
-        .createSignedUrl(path, expiresInSeconds);
+        .createSignedUrl(safePath, expiresInSeconds);
 
       if (error || !data || typeof data.signedUrl !== 'string' || data.signedUrl.length === 0) {
         throw new ReceiptUploadError(
           'SIGNED_URL_FAILED',
-          error?.message ?? `Failed to create signed URL for ${path}`,
+          error?.message ?? `Failed to create signed URL for ${safePath}`,
           { cause: error },
         );
       }
