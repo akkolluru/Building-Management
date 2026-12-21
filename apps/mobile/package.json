@@ -2,17 +2,35 @@
   "name": "@repo/mobile",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
+  "main": "index.ts",
   "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "prebuild:android": "expo prebuild --platform android",
     "build": "tsc -p tsconfig.json --noEmit",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint src test",
+    "lint": "eslint src test app.config.ts vitest.config.ts App.tsx index.ts",
     "test": "vitest run"
   },
   "dependencies": {
-    "@repo/shared": "workspace:*"
+    "@react-native-community/netinfo": "^12.1.2",
+    "@react-native-google-signin/google-signin": "^17.0.0",
+    "@repo/shared": "workspace:*",
+    "@supabase/supabase-js": "^2.120.0",
+    "expo": "^59.0.5",
+    "expo-constants": "~58.0.16",
+    "expo-file-system": "~58.0.18",
+    "expo-secure-store": "~58.0.4",
+    "expo-sqlite": "~58.0.19",
+    "expo-status-bar": "~58.0.6",
+    "react": "^19.3.1",
+    "react-native": "^0.89.1",
+    "react-native-safe-area-context": "^5.11.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@expo/config-plugins": "~58.0.14",
+    "@types/react": "^19.3.3",
     "vitest": "^5.1.2"
   }
 }

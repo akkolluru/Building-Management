@@ -9,6 +9,9 @@ build/
 .next/
 out/
 .expo/
+apps/mobile/android/
+apps/mobile/ios/
+apps/mobile/.expo/
 coverage/
 .playwright-results/
 playwright-report/
