@@ -27,8 +27,11 @@ import {
 import {
   type AiParseLogsQueryClient,
   fetchAiParseLogsPage,
+  formatConfirmedDiffEntries,
+  formatDiffValue,
   MAX_AI_INSPECTOR_PAGE,
   parseAiInspectorSearchParams,
+  sanitizePostgrestIlikeTerm,
 } from '@/lib/admin/ai-inspector';
 import {
   type AuditLogsQueryClient,
@@ -155,6 +158,65 @@ describe('web-hardening-iter1: SSR query bounds & error sanitization', () => {
       expect(aiParsedHuge.page).toBe(10_000);
       expect(parseAiInspectorSearchParams({ page: '3abc' }).page).toBe(1);
       expect(parseAiInspectorSearchParams({ page: '2.5' }).page).toBe(1);
+    });
+
+    it('strips null bytes from query params in parseAuditSearchParams and parseAiInspectorSearchParams', () => {
+      const auditParsed = parseAuditSearchParams({
+        entity_id: 'tx-123\0abc',
+        actor_id: `${makeUuid(1)}\0`,
+        entity_type: 'transaction\0',
+        action: 'edit\0',
+      });
+      expect(auditParsed.filters.entity_id).toBe('tx-123abc');
+      expect(auditParsed.filters.entity_id).not.toContain('\0');
+      expect(auditParsed.filters.actor_id).toBe(makeUuid(1));
+      expect(auditParsed.filters.entity_type).toBe('transaction');
+      expect(auditParsed.filters.action).toBe('edit');
+
+      const auditOnlyNull = parseAuditSearchParams({ entity_id: '\0\0\0' });
+      expect(auditOnlyNull.filters.entity_id).toBeUndefined();
+
+      const aiParsed = parseAiInspectorSearchParams({
+        search: 'plumber\0bill',
+        status: 'failed\0',
+        input_mode: 'text\0',
+      });
+      expect(aiParsed.search).toBe('plumberbill');
+      expect(aiParsed.search).not.toContain('\0');
+      expect(aiParsed.status).toBe('failed');
+      expect(aiParsed.input_mode).toBe('text');
+
+      expect(sanitizePostgrestIlikeTerm('watchman\0fee')).toBe('watchmanfee');
+      expect(sanitizePostgrestIlikeTerm('\0\0')).toBe('');
+    });
+
+    it('handles non-integer and unsafe-integer *_paise values in formatDiffValue without throwing MoneyValidationError', () => {
+      expect(() => formatDiffValue('amount_paise', 12.5)).not.toThrow();
+      expect(formatDiffValue('amount_paise', 12.5)).toBe('12.5');
+      expect(formatDiffValue('amount_paise', -99.95)).toBe('-99.95');
+
+      const unsafePositive = Number.MAX_SAFE_INTEGER + 1;
+      const unsafeLarge = 1e20;
+      expect(() => formatDiffValue('amount_paise', unsafePositive)).not.toThrow();
+      expect(formatDiffValue('amount_paise', unsafePositive)).toBe(String(unsafePositive));
+      expect(() => formatDiffValue('amount_paise', unsafeLarge)).not.toThrow();
+      expect(formatDiffValue('amount_paise', unsafeLarge)).toBe(String(unsafeLarge));
+      expect(() => formatDiffValue('amount_paise', -1e20)).not.toThrow();
+
+      // Safe integer paise still formats as INR
+      expect(formatDiffValue('amount_paise', 50_000)).toBe('₹500 (50000 paise)');
+
+      const entries = formatConfirmedDiffEntries({
+        '0': {
+          amount_paise: { before: 12.5, after: unsafeLarge },
+        },
+      });
+      expect(entries).toHaveLength(1);
+      expect(entries[0]?.fields[0]).toMatchObject({
+        field: 'amount_paise',
+        beforeDisplay: '12.5',
+        afterDisplay: String(unsafeLarge),
+      });
     });
 
     it('handles PostgREST PGRST103 / HTTP 416 gracefully with an empty page in audit and ai-inspector', async () => {
