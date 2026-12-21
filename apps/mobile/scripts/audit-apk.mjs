@@ -11,7 +11,7 @@ import zlib from 'node:zlib';
 
 const FORBIDDEN_PERMISSION = 'android.permission.REQUEST_INSTALL_PACKAGES';
 const JWT_PATTERN = /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
-const SERVICE_ROLE_JSON_PATTERN = /["']role["']\s*:\s*["']service_role["']/i;
+const SERVICE_ROLE_JSON_PATTERN = /(?:["']role["']|\brole)\s*:\s*["']service_role["']/i;
 export const MAX_ENTRY_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
 export const MAX_TOTAL_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
 
@@ -140,40 +140,31 @@ function decodeBase64UrlSegment(segment) {
 }
 
 /**
- * Scans a Buffer or string (e.g. an APK zip entry) for forbidden Supabase service_role secrets.
+ * Scans a decoded text string for forbidden Supabase service_role secrets.
  *
- * @param {Buffer | string} input
- * @param {string} [entryName='<buffer>']
- * @param {string[]} [extraForbiddenValues=[]]
- * @returns {Array<{ entry: string; reason: string }>}
+ * @param {string} text
+ * @param {string} entryName
+ * @param {string[]} extraForbiddenValues
+ * @param {Map<string, { entry: string; reason: string }>} findingsByReason
  */
-export function scanBufferForForbiddenSecrets(
-  input,
-  entryName = '<buffer>',
-  extraForbiddenValues = [],
-) {
-  const text = Buffer.isBuffer(input) ? input.toString('utf8') : String(input ?? '');
-  const findings = [];
+function scanTextForForbiddenSecrets(text, entryName, extraForbiddenValues, findingsByReason) {
+  /** @param {string} reason */
+  const addFinding = (reason) => {
+    if (!findingsByReason.has(reason)) {
+      findingsByReason.set(reason, { entry: entryName, reason });
+    }
+  };
 
   if (text.includes('SUPABASE_SERVICE_ROLE_KEY')) {
-    findings.push({
-      entry: entryName,
-      reason: 'Found literal SUPABASE_SERVICE_ROLE_KEY reference',
-    });
+    addFinding('Found literal SUPABASE_SERVICE_ROLE_KEY reference');
   }
 
   if (text.includes('sb_secret_')) {
-    findings.push({
-      entry: entryName,
-      reason: 'Found Supabase sb_secret_ secret key marker',
-    });
+    addFinding('Found Supabase sb_secret_ secret key marker');
   }
 
   if (SERVICE_ROLE_JSON_PATTERN.test(text)) {
-    findings.push({
-      entry: entryName,
-      reason: 'Found service_role JSON marker',
-    });
+    addFinding('Found service_role JSON marker');
   }
 
   let match;
@@ -199,24 +190,44 @@ export function scanBufferForForbiddenSecrets(
       }
     }
     if (isServiceRole) {
-      findings.push({
-        entry: entryName,
-        reason: 'Found embedded JWT containing service_role claim',
-      });
+      addFinding('Found embedded JWT containing service_role claim');
       break;
     }
   }
 
   for (const secretValue of extraForbiddenValues) {
     if (typeof secretValue === 'string' && secretValue.length >= 16 && text.includes(secretValue)) {
-      findings.push({
-        entry: entryName,
-        reason: 'Found exact match for environment SUPABASE_SERVICE_ROLE_KEY value',
-      });
+      addFinding('Found exact match for environment SUPABASE_SERVICE_ROLE_KEY value');
     }
   }
+}
 
-  return findings;
+/**
+ * Scans a Buffer or string (e.g. an APK zip entry) for forbidden Supabase service_role secrets.
+ * Scans both UTF-8 and UTF-16LE encodings when given a Buffer so secrets in Android
+ * resources.arsc / binary XML cannot evade detection.
+ *
+ * @param {Buffer | string} input
+ * @param {string} [entryName='<buffer>']
+ * @param {string[]} [extraForbiddenValues=[]]
+ * @returns {Array<{ entry: string; reason: string }>}
+ */
+export function scanBufferForForbiddenSecrets(
+  input,
+  entryName = '<buffer>',
+  extraForbiddenValues = [],
+) {
+  const texts = Buffer.isBuffer(input)
+    ? [input.toString('utf8'), input.toString('utf16le')]
+    : [String(input ?? '')];
+  /** @type {Map<string, { entry: string; reason: string }>} */
+  const findingsByReason = new Map();
+
+  for (const text of texts) {
+    scanTextForForbiddenSecrets(text, entryName, extraForbiddenValues, findingsByReason);
+  }
+
+  return Array.from(findingsByReason.values());
 }
 
 /**
@@ -411,8 +422,11 @@ export function scanApkZipEntries(apkPath, extraForbiddenValues = [], options = 
   const minOffset = Math.max(0, buf.length - 65557);
   for (let i = buf.length - 22; i >= minOffset; i -= 1) {
     if (buf.readUInt32LE(i) === 0x06054b50) {
-      eocdOffset = i;
-      break;
+      const eocdCommentLen = buf.readUInt16LE(i + 20);
+      if (eocdCommentLen === buf.length - (i + 22)) {
+        eocdOffset = i;
+        break;
+      }
     }
   }
 
@@ -421,13 +435,20 @@ export function scanApkZipEntries(apkPath, extraForbiddenValues = [], options = 
   }
 
   const totalEntries = buf.readUInt16LE(eocdOffset + 10);
+  const centralDirSize = buf.readUInt32LE(eocdOffset + 12);
   const centralDirOffset = buf.readUInt32LE(eocdOffset + 16);
+
+  if (centralDirOffset + centralDirSize > eocdOffset) {
+    throw new Error(`Invalid APK/ZIP archive (central directory extends past EOCD): ${apkPath}`);
+  }
 
   let totalUncompressedBytes = 0;
   let offset = centralDirOffset;
   for (let i = 0; i < totalEntries; i += 1) {
     if (offset + 46 > buf.length || buf.readUInt32LE(offset) !== 0x02014b50) {
-      break;
+      throw new Error(
+        `Corrupt or truncated ZIP central directory header at offset ${offset}: ${apkPath}`,
+      );
     }
 
     const compressionMethod = buf.readUInt16LE(offset + 10);
@@ -438,8 +459,13 @@ export function scanApkZipEntries(apkPath, extraForbiddenValues = [], options = 
     const commentLen = buf.readUInt16LE(offset + 32);
     const localHeaderOffset = buf.readUInt32LE(offset + 42);
 
+    const centralEntryEnd = offset + 46 + fileNameLen + extraLen + commentLen;
+    if (centralEntryEnd > buf.length) {
+      throw new Error(`Truncated ZIP central directory entry at offset ${offset}: ${apkPath}`);
+    }
+
     const entryName = buf.subarray(offset + 46, offset + 46 + fileNameLen).toString('utf8');
-    offset += 46 + fileNameLen + extraLen + commentLen;
+    offset = centralEntryEnd;
 
     const isDex =
       entryName.startsWith('classes') && entryName.endsWith('.dex') && !entryName.includes('/');
@@ -458,7 +484,16 @@ export function scanApkZipEntries(apkPath, extraForbiddenValues = [], options = 
       isResourcesArsc ||
       isNativeLib;
 
-    if (!shouldScan || compressedSize === 0) {
+    if (!shouldScan) {
+      continue;
+    }
+
+    if (compressedSize === 0) {
+      if (uncompressedSize > 0) {
+        throw new Error(
+          `Corrupt ZIP entry "${entryName}": compressedSize is 0 while uncompressedSize is ${uncompressedSize}: ${apkPath}`,
+        );
+      }
       continue;
     }
 
@@ -475,15 +510,19 @@ export function scanApkZipEntries(apkPath, extraForbiddenValues = [], options = 
     }
 
     if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
-      continue;
+      throw new Error(
+        `Invalid or truncated ZIP local file header for entry "${entryName}" at offset ${localHeaderOffset}: ${apkPath}`,
+      );
     }
 
     const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
     const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
     const dataEnd = dataStart + compressedSize;
-    if (dataEnd > buf.length) {
-      continue;
+    if (dataStart > buf.length || dataEnd > buf.length) {
+      throw new Error(
+        `Out-of-bounds ZIP entry data slice for "${entryName}" (${dataStart}..${dataEnd} > ${buf.length}): ${apkPath}`,
+      );
     }
 
     const rawSlice = buf.subarray(dataStart, dataEnd);
@@ -505,10 +544,15 @@ export function scanApkZipEntries(apkPath, extraForbiddenValues = [], options = 
             { cause: err },
           );
         }
-        continue;
+        const message = err instanceof Error ? err.message : String(err);
+        throw new Error(`Failed to decompress APK entry "${entryName}" in ${apkPath}: ${message}`, {
+          cause: err,
+        });
       }
     } else {
-      continue;
+      throw new Error(
+        `Unsupported ZIP compression method (${compressionMethod}) for entry "${entryName}": ${apkPath}`,
+      );
     }
 
     if (content.length > maxEntryUncompressedBytes) {
@@ -562,9 +606,8 @@ function main() {
   );
 
   const manifest = parseAapt2ManifestOutput(xmlTreeOutput);
-  const extraForbidden = process.env['SUPABASE_SERVICE_ROLE_KEY']
-    ? [process.env['SUPABASE_SERVICE_ROLE_KEY']]
-    : [];
+  const trimmedServiceRoleKey = process.env['SUPABASE_SERVICE_ROLE_KEY']?.trim();
+  const extraForbidden = trimmedServiceRoleKey ? [trimmedServiceRoleKey] : [];
   const secretFindings = scanApkZipEntries(apkPath, extraForbidden);
 
   const apksignerPath = resolveAndroidBuildTool('apksigner');

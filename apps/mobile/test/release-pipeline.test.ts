@@ -501,6 +501,114 @@ E: manifest
       }),
     ).toThrow(/total/i);
   });
+
+  it('fails closed on corrupt or truncated ZIP structures, invalid headers, out-of-bounds slices, unsupported compression, and deflate errors', () => {
+    const dir = createTempDir();
+
+    // 1. EOCD commentLen mismatch (trailing bytes after EOCD without matching comment length)
+    const baseZip = buildZipArchive([
+      { name: 'classes.dex', data: Buffer.from('dex\n035\0safe'), compress: false },
+    ]);
+    const eocdMismatchPath = path.join(dir, 'eocd-mismatch.apk');
+    fs.writeFileSync(eocdMismatchPath, Buffer.concat([baseZip, Buffer.from('trailing-garbage')]));
+    expect(() => scanApkZipEntries(eocdMismatchPath)).toThrow(/EOCD/i);
+
+    // 2. Corrupt central directory signature
+    const corruptCd = Buffer.from(baseZip);
+    const cdOffset = corruptCd.readUInt32LE(corruptCd.length - 6);
+    corruptCd.writeUInt32LE(0xdeadbeef, cdOffset);
+    const corruptCdPath = path.join(dir, 'corrupt-cd.apk');
+    fs.writeFileSync(corruptCdPath, corruptCd);
+    expect(() => scanApkZipEntries(corruptCdPath)).toThrow(/central directory/i);
+
+    // 3. Invalid local file header signature
+    const corruptLocal = Buffer.from(baseZip);
+    corruptLocal.writeUInt32LE(0xdeadbeef, 0);
+    const corruptLocalPath = path.join(dir, 'corrupt-local.apk');
+    fs.writeFileSync(corruptLocalPath, corruptLocal);
+    expect(() => scanApkZipEntries(corruptLocalPath)).toThrow(/local file header/i);
+
+    // 4. Out-of-bounds entry slice (compressedSize larger than archive)
+    const oobZip = Buffer.from(baseZip);
+    oobZip.writeUInt32LE(0x00ffffff, cdOffset + 20);
+    const oobPath = path.join(dir, 'oob-slice.apk');
+    fs.writeFileSync(oobPath, oobZip);
+    expect(() => scanApkZipEntries(oobPath)).toThrow(/out-of-bounds/i);
+
+    // 5. Unsupported compression method (e.g. 99)
+    const unsupportedMethodZip = Buffer.from(baseZip);
+    unsupportedMethodZip.writeUInt16LE(99, cdOffset + 10);
+    const unsupportedMethodPath = path.join(dir, 'unsupported-method.apk');
+    fs.writeFileSync(unsupportedMethodPath, unsupportedMethodZip);
+    expect(() => scanApkZipEntries(unsupportedMethodPath)).toThrow(
+      /unsupported zip compression method/i,
+    );
+
+    // 6. Corrupt deflate payload causing zlib.inflateRawSync error
+    const deflatedZip = buildZipArchive([
+      {
+        name: 'assets/index.android.bundle',
+        data: Buffer.from('console.log("hello world");'),
+        compress: true,
+      },
+    ]);
+    const localNameLen = deflatedZip.readUInt16LE(26);
+    const payloadOffset = 30 + localNameLen;
+    deflatedZip.writeUInt8(deflatedZip.readUInt8(payloadOffset) ^ 0xff, payloadOffset);
+    deflatedZip.writeUInt8(deflatedZip.readUInt8(payloadOffset + 1) ^ 0xff, payloadOffset + 1);
+    const corruptDeflatePath = path.join(dir, 'corrupt-deflate.apk');
+    fs.writeFileSync(corruptDeflatePath, deflatedZip);
+    expect(() => scanApkZipEntries(corruptDeflatePath)).toThrow(/decompress/i);
+  });
+
+  it('detects UTF-16LE encoded SUPABASE_SERVICE_ROLE_KEY and sb_secret_ in buffers and resources.arsc', () => {
+    const utf16KeyBuf = Buffer.from('config: SUPABASE_SERVICE_ROLE_KEY=xyz', 'utf16le');
+    const keyFindings = scanBufferForForbiddenSecrets(utf16KeyBuf, 'resources.arsc');
+    expect(keyFindings.some((f) => f.reason.includes('SUPABASE_SERVICE_ROLE_KEY'))).toBe(true);
+
+    const utf16SecretBuf = Buffer.from('sb_secret_utf16le_leaked_token', 'utf16le');
+    const secretFindings = scanBufferForForbiddenSecrets(utf16SecretBuf, 'resources.arsc');
+    expect(secretFindings.some((f) => f.reason.includes('sb_secret_'))).toBe(true);
+
+    const dir = createTempDir();
+    const apkPath = path.join(dir, 'utf16-leak.apk');
+    fs.writeFileSync(
+      apkPath,
+      buildZipArchive([
+        {
+          name: 'resources.arsc',
+          data: Buffer.concat([Buffer.from([0x02, 0x00, 0x0c, 0x00]), utf16SecretBuf]),
+        },
+      ]),
+    );
+    const apkFindings = scanApkZipEntries(apkPath);
+    expect(apkFindings).toEqual([
+      {
+        entry: 'resources.arsc',
+        reason: 'Found Supabase sb_secret_ secret key marker',
+      },
+    ]);
+  });
+
+  it('detects unquoted JS {role:"service_role"} markers without matching unrelated identifier suffixes', () => {
+    const unquotedDouble = scanBufferForForbiddenSecrets(
+      'const cfg={role:"service_role",url:"https://example.supabase.co"};',
+      'assets/index.android.bundle',
+    );
+    expect(unquotedDouble.some((f) => f.reason.includes('service_role'))).toBe(true);
+
+    const unquotedSingle = scanBufferForForbiddenSecrets(
+      "const cfg = { role: 'service_role' };",
+      'assets/index.android.bundle',
+    );
+    expect(unquotedSingle.some((f) => f.reason.includes('service_role'))).toBe(true);
+
+    const nonMatch = scanBufferForForbiddenSecrets(
+      'const cfg = { myrole: "service_role" };',
+      'assets/index.android.bundle',
+    );
+    expect(nonMatch).toEqual([]);
+  });
 });
 
 describe('release shell script hardening', () => {
