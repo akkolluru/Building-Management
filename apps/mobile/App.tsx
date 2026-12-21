@@ -8,7 +8,16 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js';
 import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Component,
+  type ErrorInfo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -60,6 +69,7 @@ import {
   RoleTabs,
   type SavedTransactionEvent,
   SecureStoreAdapter,
+  SeniorButton,
   SeniorCard,
   SignInScreen,
   SPACING,
@@ -230,6 +240,77 @@ function ConfigErrorScreen({ message }: { message: string }) {
       </View>
     </SafeAreaView>
   );
+}
+
+export interface MobileErrorBoundaryProps {
+  readonly children: ReactNode;
+  readonly onReset?: (() => void) | undefined;
+}
+
+export interface MobileErrorBoundaryState {
+  readonly hasError: boolean;
+  readonly errorMessage: string | null;
+}
+
+export class MobileErrorBoundary extends Component<
+  MobileErrorBoundaryProps,
+  MobileErrorBoundaryState
+> {
+  override state: MobileErrorBoundaryState = {
+    hasError: false,
+    errorMessage: null,
+  };
+
+  static getDerivedStateFromError(error: unknown): MobileErrorBoundaryState {
+    const errorMessage =
+      error instanceof Error && error.message.trim().length > 0
+        ? error.message
+        : 'An unexpected error occurred.';
+    return {
+      hasError: true,
+      errorMessage,
+    };
+  }
+
+  override componentDidCatch(_error: Error, _errorInfo: ErrorInfo): void {
+    // Error state is surfaced via getDerivedStateFromError fallback UI.
+  }
+
+  readonly handleReset = (): void => {
+    this.setState({ hasError: false, errorMessage: null });
+    this.props.onReset?.();
+  };
+
+  override render(): ReactNode {
+    if (this.state.hasError) {
+      return (
+        <SafeAreaView style={styles.safeArea} testID="app-error-boundary-fallback">
+          <View style={styles.centeredContainer}>
+            <SeniorCard tone="danger" title="Something Went Wrong">
+              <Text style={styles.errorText}>
+                The app ran into an unexpected problem. Your saved entries and offline drafts are
+                safe.
+              </Text>
+              {this.state.errorMessage !== null ? (
+                <Text style={styles.errorDetailText} testID="app-error-boundary-message">
+                  {this.state.errorMessage}
+                </Text>
+              ) : null}
+              <SeniorButton
+                label="Try Again"
+                variant="primary"
+                fullWidth
+                onPress={this.handleReset}
+                testID="app-error-boundary-retry-btn"
+              />
+            </SeniorCard>
+          </View>
+        </SafeAreaView>
+      );
+    }
+
+    return this.props.children;
+  }
 }
 
 interface AuthenticatedShellProps {
@@ -956,15 +1037,17 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      {bootstrapError !== null ? (
-        <ConfigErrorScreen message={bootstrapError} />
-      ) : services === null ? (
-        <LoadingScreen message="Starting Apartment Ledger…" />
-      ) : (
-        <AuthProvider controller={services.authController}>
-          <AppContent config={config} services={services} />
-        </AuthProvider>
-      )}
+      <MobileErrorBoundary>
+        {bootstrapError !== null ? (
+          <ConfigErrorScreen message={bootstrapError} />
+        ) : services === null ? (
+          <LoadingScreen message="Starting Apartment Ledger…" />
+        ) : (
+          <AuthProvider controller={services.authController}>
+            <AppContent config={config} services={services} />
+          </AuthProvider>
+        )}
+      </MobileErrorBoundary>
     </SafeAreaProvider>
   );
 }
@@ -991,6 +1074,11 @@ const styles = StyleSheet.create({
     fontSize: TYPOGRAPHY.body,
     lineHeight: LINE_HEIGHTS.body,
     color: COLORS.dangerText,
+  },
+  errorDetailText: {
+    fontSize: TYPOGRAPHY.label,
+    lineHeight: LINE_HEIGHTS.label,
+    color: COLORS.textSecondary,
   },
   updateBannerWrapper: {
     paddingHorizontal: SPACING.lg,

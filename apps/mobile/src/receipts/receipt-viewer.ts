@@ -8,6 +8,7 @@ import { assertNonEmptyString, assertValidUserId } from '../storage/validation.j
 import type { SupabaseReceiptStoragePort } from './receipt-upload.js';
 
 export const RECEIPT_SIGNED_URL_TTL_SECONDS = SIGNED_URL_TTL_SECONDS; // 300 seconds (5 minutes)
+export const RECEIPT_DOWNLOAD_TIMEOUT_MS = 15_000;
 
 export interface FileDownloaderPort {
   downloadToFile(remoteUrl: string, destinationUri: string): Promise<string>;
@@ -65,6 +66,53 @@ export interface LoadReceiptForViewerParams {
   readonly fsPort?: FileSystemPort | undefined;
   readonly fileStore?: DocumentFileStore | undefined;
   readonly downloaderPort?: FileDownloaderPort | undefined;
+  readonly downloadTimeoutMs?: number | undefined;
+}
+
+async function downloadToFileWithTimeout(params: {
+  readonly downloaderPort: FileDownloaderPort;
+  readonly fsPort: FileSystemPort;
+  readonly remoteUrl: string;
+  readonly destinationUri: string;
+  readonly timeoutMs: number;
+}): Promise<string> {
+  const { downloaderPort, fsPort, remoteUrl, destinationUri, timeoutMs } = params;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+
+  const downloadPromise = downloaderPort.downloadToFile(remoteUrl, destinationUri);
+
+  // Prevent unhandled rejections or late partial files from poisoning cache after timeout.
+  const trackedDownload = downloadPromise.then(
+    (uri) => {
+      if (timedOut) {
+        void fsPort.deleteIfExistsAsync(destinationUri).catch(() => undefined);
+      }
+      return uri;
+    },
+    (error: unknown) => {
+      if (timedOut) {
+        void fsPort.deleteIfExistsAsync(destinationUri).catch(() => undefined);
+        return '';
+      }
+      throw error;
+    },
+  );
+
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error(`Receipt download timed out after ${String(timeoutMs)}ms.`));
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([trackedDownload, timeoutPromise]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 /**
@@ -108,13 +156,20 @@ export async function loadReceiptForViewer(
 
   try {
     await fileStore.ensureUserDirs(safeUserId);
-    const localUri = await downloaderPort.downloadToFile(signedUrl, cachedPath);
+    const localUri = await downloadToFileWithTimeout({
+      downloaderPort,
+      fsPort,
+      remoteUrl: signedUrl,
+      destinationUri: cachedPath,
+      timeoutMs: params.downloadTimeoutMs ?? RECEIPT_DOWNLOAD_TIMEOUT_MS,
+    });
     return {
       uri: localUri,
       source: 'downloaded_cache',
       cachedPath: localUri,
     };
   } catch {
+    await fsPort.deleteIfExistsAsync(cachedPath).catch(() => undefined);
     return {
       uri: signedUrl,
       source: 'signed_url_fallback',

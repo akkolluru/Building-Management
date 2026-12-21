@@ -373,6 +373,12 @@ export function TreasurerCaptureHomeView({
   );
 }
 
+function formatVoiceActionError(error: unknown, fallbackMessage: string): string {
+  return error instanceof Error && error.message.trim().length > 0
+    ? error.message
+    : fallbackMessage;
+}
+
 const INITIAL_SNAPSHOT: VoiceRecordingSnapshot = {
   state: 'idle',
   isRecording: false,
@@ -490,7 +496,18 @@ export function TreasurerCaptureHome({
 
     const appStateSubscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
-        void controller.handleInterruption().then((result) => handleStopOutcomeRef.current(result));
+        void controller
+          .handleInterruption()
+          .then((result) => handleStopOutcomeRef.current(result))
+          .catch((error: unknown) => {
+            if (!mountedRef.current) {
+              return;
+            }
+            setIsSavingVoice(false);
+            setVoiceErrorMessage(
+              formatVoiceActionError(error, 'Could not save interrupted voice recording.'),
+            );
+          });
       }
     });
 
@@ -513,11 +530,28 @@ export function TreasurerCaptureHome({
 
     const currentState = controller.getSnapshot().state;
     if (currentState === 'recording' || currentState === 'starting') {
-      void controller.stop().then((result) => handleStopOutcomeRef.current(result));
+      void controller
+        .stop()
+        .then((result) => handleStopOutcomeRef.current(result))
+        .catch((error: unknown) => {
+          if (!mountedRef.current) {
+            return;
+          }
+          setIsSavingVoice(false);
+          setVoiceErrorMessage(
+            formatVoiceActionError(error, 'Could not stop and save voice recording.'),
+          );
+        });
       return;
     }
 
-    void controller.start();
+    void controller.start().catch((error: unknown) => {
+      if (!mountedRef.current) {
+        return;
+      }
+      setIsSavingVoice(false);
+      setVoiceErrorMessage(formatVoiceActionError(error, 'Could not start voice recording.'));
+    });
   }, []);
 
   const handleCancelRecording = useCallback(() => {
@@ -527,7 +561,11 @@ export function TreasurerCaptureHome({
     }
     setVoiceErrorMessage(null);
     setStatusMessage('Recording cancelled.');
-    void controller.cancel();
+    void controller.cancel().catch(() => {
+      if (mountedRef.current) {
+        setIsSavingVoice(false);
+      }
+    });
   }, []);
 
   const handleChangeText = useCallback((value: string) => {
