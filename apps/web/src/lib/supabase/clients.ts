@@ -5,7 +5,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { getPublicSupabaseEnv } from '@/lib/env';
 
-const DEFAULT_SUPABASE_FETCH_TIMEOUT_MS = 10_000;
+const DEFAULT_SUPABASE_FETCH_TIMEOUT_MS = 4_500;
 
 /**
  * Fetch wrapper enforcing `cache: 'no-store'` and a bounded timeout on all Supabase API and Auth requests.

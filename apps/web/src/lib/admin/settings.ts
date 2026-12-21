@@ -165,6 +165,10 @@ export function validateSettingsField(
       if (!isValidYearMonth(trimmed)) {
         return 'Enter a valid month in YYYY-MM format (e.g., 2026-12).';
       }
+      const year = Number(trimmed.slice(0, 4));
+      if (!Number.isInteger(year) || year < 1970 || year > 2100) {
+        return 'Billing start month year must be between 1970 and 2100.';
+      }
       return null;
     }
     case 'reason': {

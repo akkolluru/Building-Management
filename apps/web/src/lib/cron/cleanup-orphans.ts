@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export const MAX_OBJECTS_PER_RUN = 100;
-export const MAX_SCANNED_OBJECTS_PER_RUN = 1000;
+export const MAX_SCANNED_OBJECTS_PER_BUCKET = 500;
+export const MAX_SCANNED_OBJECTS_PER_RUN = MAX_SCANNED_OBJECTS_PER_BUCKET * 2;
 export const ORPHAN_AGE_HOURS = 72;
 export const ORPHAN_AGE_MS = ORPHAN_AGE_HOURS * 60 * 60 * 1000;
 export const LIST_PAGE_SIZE = 100;
@@ -315,11 +316,6 @@ export async function runOrphanStorageCleanup(
   let orphanVoiceFilesDeleted = 0;
   let totalDeleted = 0;
   let capReached = false;
-  const scanBudget: ScanBudget = {
-    scanned: 0,
-    maxScanned: MAX_SCANNED_OBJECTS_PER_RUN,
-    capReached: false,
-  };
 
   // ============================================================================
   // Step A — Expired >30d solely-discarded/failed `voice-notes`
@@ -379,13 +375,18 @@ export async function runOrphanStorageCleanup(
   // Step B — Unlinked >72h `receipts` (preserving active & soft-deleted txns)
   // ============================================================================
   if (remainingBudget > 0) {
+    const receiptScanBudget: ScanBudget = {
+      scanned: 0,
+      maxScanned: MAX_SCANNED_OBJECTS_PER_BUCKET,
+      capReached: false,
+    };
     const candidateReceipts = await listExpiredObjectsRecursive(
       adminClient,
       'receipts',
       orphanCutoffMs,
-      scanBudget,
+      receiptScanBudget,
     );
-    if (scanBudget.capReached) {
+    if (receiptScanBudget.capReached) {
       capReached = true;
     }
     candidateReceipts.sort((a, b) => a.createdAtMs - b.createdAtMs || a.path.localeCompare(b.path));
@@ -411,14 +412,19 @@ export async function runOrphanStorageCleanup(
   // ============================================================================
   // Step C — Unlinked >72h `voice-notes`
   // ============================================================================
-  if (remainingBudget > 0 && !scanBudget.capReached) {
+  if (remainingBudget > 0) {
+    const voiceScanBudget: ScanBudget = {
+      scanned: 0,
+      maxScanned: MAX_SCANNED_OBJECTS_PER_BUCKET,
+      capReached: false,
+    };
     const candidateVoiceNotes = await listExpiredObjectsRecursive(
       adminClient,
       'voice-notes',
       orphanCutoffMs,
-      scanBudget,
+      voiceScanBudget,
     );
-    if (scanBudget.capReached) {
+    if (voiceScanBudget.capReached) {
       capReached = true;
     }
     candidateVoiceNotes.sort(

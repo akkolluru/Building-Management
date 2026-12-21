@@ -345,6 +345,15 @@ export function getVoiceAudioState(
   return 'available';
 }
 
+const UNSAFE_VOICE_STORAGE_PATH_REGEX = /\.\.|%2e|\\|\0/i;
+
+function isSafeVoiceStoragePath(path: string): boolean {
+  if (path.length === 0 || path.startsWith('/') || path.endsWith('/')) {
+    return false;
+  }
+  return !UNSAFE_VOICE_STORAGE_PATH_REGEX.test(path);
+}
+
 /**
  * Lazily mints a short-lived (5-minute / 300s) signed URL from the private `voice-notes` bucket.
  * Must ONLY be invoked in response to an explicit user click.
@@ -353,11 +362,25 @@ export async function createVoiceNoteSignedUrl(
   supabase: VoiceStorageClient,
   audioStoragePath: string | null | undefined,
 ): Promise<VoiceSignedUrlResult> {
-  const trimmedPath = typeof audioStoragePath === 'string' ? audioStoragePath.trim() : '';
+  if (typeof audioStoragePath !== 'string') {
+    return {
+      ok: false,
+      error: 'Voice audio storage path is unavailable.',
+    };
+  }
+
+  const trimmedPath = audioStoragePath.trim();
   if (trimmedPath.length === 0) {
     return {
       ok: false,
       error: 'Voice audio storage path is unavailable.',
+    };
+  }
+
+  if (audioStoragePath.includes('\0') || !isSafeVoiceStoragePath(trimmedPath)) {
+    return {
+      ok: false,
+      error: 'Invalid voice audio storage path.',
     };
   }
 

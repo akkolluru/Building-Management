@@ -10,6 +10,8 @@ const {
   mockCreateAiParseLogViaServiceRole,
   mockAdminRevokeGlobalSignOut,
   mockCreateAnonClient,
+  mockCreateCallerBearerClient,
+  mockCreateServerCookieClient,
   mockCleanupOrphanedStorageObjects,
 } = vi.hoisted(() => ({
   mockRequireApiRole: vi.fn(),
@@ -17,6 +19,8 @@ const {
   mockCreateAiParseLogViaServiceRole: vi.fn(),
   mockAdminRevokeGlobalSignOut: vi.fn(),
   mockCreateAnonClient: vi.fn(),
+  mockCreateCallerBearerClient: vi.fn(),
+  mockCreateServerCookieClient: vi.fn(),
   mockCleanupOrphanedStorageObjects: vi.fn(),
 }));
 
@@ -43,6 +47,8 @@ vi.mock('@/lib/supabase/clients', async () => {
   return {
     ...actual,
     createAnonClient: mockCreateAnonClient,
+    createCallerBearerClient: mockCreateCallerBearerClient,
+    createServerCookieClient: mockCreateServerCookieClient,
   };
 });
 
@@ -54,6 +60,14 @@ import {
 import { GET as appVersionGet, resetAppVersionGuardForTest } from '@/app/api/app-version/route';
 import { maxDuration as cleanupOrphansMaxDuration } from '@/app/api/cron/cleanup-orphans/route';
 import { POST as parseEntryPost } from '@/app/api/parse-entry/route';
+import {
+  GET as authCallbackGet,
+  maxDuration as authCallbackMaxDuration,
+  resetAuthCallbackRateLimitForTest,
+} from '@/app/auth/callback/route';
+import { createVoiceNoteSignedUrl, type VoiceStorageClient } from '@/lib/admin/ai-inspector';
+import { validateSettingsField } from '@/lib/admin/settings';
+import { buildEditTransactionPayload } from '@/lib/admin/transaction-mutations';
 import { resetParseEntryGuardsForTest } from '@/lib/ai/parse-entry-orchestrator';
 import {
   createConcurrencyGate,
@@ -61,7 +75,11 @@ import {
   readJsonWithByteLimit,
   resolveExpectedOrigin,
 } from '@/lib/api-auth';
-import { MAX_SCANNED_OBJECTS_PER_RUN, runOrphanStorageCleanup } from '@/lib/cron/cleanup-orphans';
+import {
+  MAX_SCANNED_OBJECTS_PER_BUCKET,
+  MAX_SCANNED_OBJECTS_PER_RUN,
+  runOrphanStorageCleanup,
+} from '@/lib/cron/cleanup-orphans';
 import { noStoreFetch } from '@/lib/supabase/clients';
 
 const ADMIN_ID = '11111111-1111-4111-8111-111111111111';
@@ -396,6 +414,61 @@ describe('resolveExpectedOrigin X-Forwarded-Host hardening', () => {
           }),
         ),
       ).toBe('https://portal.society.in');
+
+      // Does NOT trust fallbackUrl.hostname when APP_ORIGIN is configured in production
+      expect(
+        resolveExpectedOrigin(
+          new Request('https://evil.example/auth/callback', {
+            headers: {
+              host: 'evil.example',
+            },
+          }),
+        ),
+      ).toBeNull();
+      expect(
+        resolveExpectedOrigin(
+          new Request('https://evil.example/auth/callback', {
+            headers: {
+              'x-forwarded-host': 'evil.example',
+              'x-forwarded-proto': 'https',
+            },
+          }),
+        ),
+      ).toBeNull();
+      expect(resolveExpectedOrigin(new Request('https://evil.example/auth/callback'))).toBeNull();
+
+      // Enforces explicit port when APP_ORIGIN specifies one
+      process.env.APP_ORIGIN = 'https://portal.society.in:8443';
+      expect(
+        resolveExpectedOrigin(
+          new Request('http://localhost:3000/auth/callback', {
+            headers: {
+              'x-forwarded-host': 'portal.society.in:8443',
+              'x-forwarded-proto': 'https',
+            },
+          }),
+        ),
+      ).toBe('https://portal.society.in:8443');
+      expect(
+        resolveExpectedOrigin(
+          new Request('http://localhost:3000/auth/callback', {
+            headers: {
+              'x-forwarded-host': 'portal.society.in',
+              'x-forwarded-proto': 'https',
+            },
+          }),
+        ),
+      ).toBeNull();
+      expect(
+        resolveExpectedOrigin(
+          new Request('http://localhost:3000/auth/callback', {
+            headers: {
+              'x-forwarded-host': 'portal.society.in:9999',
+              'x-forwarded-proto': 'https',
+            },
+          }),
+        ),
+      ).toBeNull();
     } finally {
       vi.unstubAllEnvs();
     }
@@ -940,7 +1013,234 @@ describe('cleanup-orphans maxDuration and scan cap', () => {
 
     const summary = await runOrphanStorageCleanup(fakeAdminClient, { now });
     expect(summary.capReached).toBe(true);
-    // 1000 scanned objects / 100 per page = exactly 10 list calls (never scans all 5,000)
+    // 500 scanned objects per bucket across 2 buckets / 100 per page = 10 list calls total
     expect(listCalls).toBe(10);
+  });
+
+  it('gives receipts Step B and voice-notes Step C independent 500-object scan budgets so receipts cannot starve voice-notes', async () => {
+    expect(MAX_SCANNED_OBJECTS_PER_BUCKET).toBe(500);
+
+    const now = new Date('2026-12-21T00:00:00.000Z');
+    const recentIso = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
+    const oldIso = new Date(now.getTime() - 96 * 60 * 60 * 1000).toISOString();
+    const removedVoicePaths: string[] = [];
+    let receiptListCalls = 0;
+    let voiceListCalls = 0;
+
+    const fakeAdminClient = {
+      rpc: vi.fn().mockResolvedValue({ data: [], error: null }),
+      from: vi.fn(() => ({
+        select: vi.fn(() => ({
+          in: vi.fn(() => Promise.resolve({ data: [], error: null })),
+        })),
+      })),
+      storage: {
+        from: vi.fn((bucket: 'receipts' | 'voice-notes') => ({
+          list: vi.fn(async (_prefix: string, opts?: { limit?: number; offset?: number }) => {
+            const limit = opts?.limit ?? 100;
+            const offset = opts?.offset ?? 0;
+            if (bucket === 'receipts') {
+              receiptListCalls += 1;
+              if (offset >= 5_000) {
+                return { data: [], error: null };
+              }
+              return {
+                data: Array.from({ length: limit }, (_, idx) => ({
+                  name: `recent-receipt-${offset + idx}.jpg`,
+                  id: `r-${offset + idx}`,
+                  created_at: recentIso,
+                })),
+                error: null,
+              };
+            }
+
+            voiceListCalls += 1;
+            if (offset > 0) {
+              return { data: [], error: null };
+            }
+            return {
+              data: [
+                {
+                  name: 'orphan-voice.m4a',
+                  id: 'v-orphan-1',
+                  created_at: oldIso,
+                },
+              ],
+              error: null,
+            };
+          }),
+          remove: vi.fn(async (paths: string[]) => {
+            if (bucket === 'voice-notes') {
+              removedVoicePaths.push(...paths);
+            }
+            return { data: paths.map((name) => ({ name })), error: null };
+          }),
+        })),
+      },
+    } as unknown as SupabaseClient;
+
+    const summary = await runOrphanStorageCleanup(fakeAdminClient, { now });
+    expect(receiptListCalls).toBe(5);
+    expect(voiceListCalls).toBe(1);
+    expect(summary.capReached).toBe(true);
+    expect(summary.orphanVoiceFilesDeleted).toBe(1);
+    expect(removedVoicePaths).toEqual(['orphan-voice.m4a']);
+  });
+});
+
+describe('Iteration 3 security & reliability regressions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetAuthCallbackRateLimitForTest();
+  });
+
+  afterEach(() => {
+    resetAuthCallbackRateLimitForTest();
+  });
+
+  it('requireApiRole returns 503 on AuthRetryableFetchError, status 0, or 5xx upstream auth failures', async () => {
+    const actualApiAuth = await vi.importActual<typeof ApiAuthModule>('@/lib/api-auth');
+
+    const retryableErrors = [
+      { name: 'AuthRetryableFetchError', message: 'fetch failed' },
+      { name: 'AuthApiError', status: 0, message: 'network timeout' },
+      { name: 'AuthApiError', status: 502, message: 'bad gateway' },
+    ];
+
+    for (const authError of retryableErrors) {
+      mockCreateCallerBearerClient.mockReturnValueOnce({
+        auth: {
+          getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: authError }),
+        },
+      });
+
+      const bearerResult = await actualApiAuth.requireApiRole(
+        new Request('http://127.0.0.1:3000/api/admin/revoke-user', {
+          method: 'POST',
+          headers: { authorization: 'Bearer valid.jwt.token' },
+        }),
+        ['admin'],
+      );
+      expect(bearerResult.ok).toBe(false);
+      if (!bearerResult.ok) {
+        expect(bearerResult.response.status).toBe(503);
+        expect(bearerResult.response.headers.get('cache-control')).toBe('no-store, private');
+        expect(await bearerResult.response.json()).toEqual({
+          error: 'Service temporarily unavailable.',
+        });
+      }
+
+      mockCreateServerCookieClient.mockResolvedValueOnce({
+        auth: {
+          getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: authError }),
+        },
+      });
+
+      const cookieResult = await actualApiAuth.requireApiRole(
+        new Request('http://127.0.0.1:3000/api/me', {
+          method: 'GET',
+        }),
+        ['admin'],
+      );
+      expect(cookieResult.ok).toBe(false);
+      if (!cookieResult.ok) {
+        expect(cookieResult.response.status).toBe(503);
+        expect(cookieResult.response.headers.get('cache-control')).toBe('no-store, private');
+        expect(await cookieResult.response.json()).toEqual({
+          error: 'Service temporarily unavailable.',
+        });
+      }
+    }
+  });
+
+  it('createVoiceNoteSignedUrl rejects traversal, encoded dot, backslash, null-byte, and leading/trailing slash paths', async () => {
+    const from = vi.fn();
+    const supabase: VoiceStorageClient = { storage: { from } };
+
+    const unsafePaths = [
+      '../receipts/secret.jpg',
+      'uid-1/../other/note.m4a',
+      'uid-1/%2e%2e/other/note.m4a',
+      'uid-1/%2E%2E/other/note.m4a',
+      'uid-1\\note.m4a',
+      'uid-1/note.m4a\0',
+      '/uid-1/note.m4a',
+      'uid-1/note.m4a/',
+    ];
+
+    for (const unsafePath of unsafePaths) {
+      const result = await createVoiceNoteSignedUrl(supabase, unsafePath);
+      expect(result.ok, unsafePath).toBe(false);
+    }
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('/auth/callback exports maxDuration = 15 and rate-limits floods per IP before exchangeCodeForSession', async () => {
+    expect(authCallbackMaxDuration).toBe(15);
+
+    const exchangeCodeForSession = vi.fn().mockResolvedValue({
+      data: { user: null },
+      error: { message: 'Invalid code' },
+    });
+    mockCreateServerCookieClient.mockResolvedValue({
+      auth: { exchangeCodeForSession },
+    });
+
+    for (let i = 1; i <= 30; i += 1) {
+      const res = await authCallbackGet(
+        new Request(`http://127.0.0.1:3000/auth/callback?code=code-${i}`, {
+          headers: { 'x-forwarded-for': '203.0.113.42' },
+        }),
+      );
+      expect(res.status).toBe(307);
+    }
+
+    const blocked = await authCallbackGet(
+      new Request('http://127.0.0.1:3000/auth/callback?code=code-31', {
+        headers: { 'x-forwarded-for': '203.0.113.42' },
+      }),
+    );
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+    expect(blocked.headers.get('cache-control')).toBe('no-store, private');
+    expect(exchangeCodeForSession).toHaveBeenCalledTimes(30);
+  });
+
+  it('buildEditTransactionPayload omits empty description and settings bounds billing_start_month year to 1970..2100', () => {
+    const res = buildEditTransactionPayload({
+      transaction: { category_id: null, category_slug: null, deleted_at: null },
+      draft: {
+        type: 'transfer',
+        transfer_direction: 'bank_to_cash',
+        payment_mode: 'cash',
+        category_id: '',
+        amount_inr: '500',
+        description: '   ',
+        transaction_date: '2026-12-10',
+        reason: 'Adjusted transfer amount',
+      },
+      categories: [],
+      settings: {
+        opening_balance_date: '2026-04-01',
+        billing_start_month: '2026-04',
+        high_amount_warning_paise: 2_500_000,
+      },
+      todayIst: '2026-12-20',
+      allocations: [],
+      allocationError: null,
+      isLoadingAllocations: false,
+    });
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect('description' in res.fields).toBe(false);
+    }
+
+    expect(validateSettingsField('billingStartMonth', '0000-01', '2026-12-20')).not.toBeNull();
+    expect(validateSettingsField('billingStartMonth', '1969-12', '2026-12-20')).not.toBeNull();
+    expect(validateSettingsField('billingStartMonth', '2101-01', '2026-12-20')).not.toBeNull();
+    expect(validateSettingsField('billingStartMonth', '9999-12', '2026-12-20')).not.toBeNull();
+    expect(validateSettingsField('billingStartMonth', '1970-01', '2026-12-20')).toBeNull();
+    expect(validateSettingsField('billingStartMonth', '2100-12', '2026-12-20')).toBeNull();
   });
 });
