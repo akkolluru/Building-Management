@@ -94,6 +94,62 @@ interface ParsingState {
   retryAfterSeconds: number | null;
 }
 
+export interface ParseGuardRefs {
+  readonly mountedRef: { current: boolean };
+  readonly activeParseSeqRef: { current: number };
+  readonly inFlightDraftIdsRef: { current: Set<string> };
+}
+
+export interface GuardedParseOperationParams<TResult> extends ParseGuardRefs {
+  readonly draftId: string;
+  readonly onStart: (seq: number) => void;
+  readonly execute: (isCurrent: () => boolean) => Promise<TResult>;
+  readonly onResult: (result: TResult) => Promise<void> | void;
+  readonly onError: (error: unknown) => Promise<void> | void;
+}
+
+export type GuardedParseOutcome =
+  'ignored_in_flight' | 'completed' | 'stale_ignored' | 'error_handled';
+
+/**
+ * Coordinates async draft parsing with:
+ * - per-draft in-flight deduplication (`inFlightDraftIdsRef`)
+ * - monotonic sequence invalidation (`activeParseSeqRef`) on new parses / navigation / Escape Hatch
+ * - mount safety (`mountedRef`)
+ * - guaranteed error handling and in-flight lock release
+ */
+export async function executeGuardedParseOperation<TResult>(
+  params: GuardedParseOperationParams<TResult>,
+): Promise<GuardedParseOutcome> {
+  const { draftId, mountedRef, activeParseSeqRef, inFlightDraftIdsRef } = params;
+  if (inFlightDraftIdsRef.current.has(draftId)) {
+    return 'ignored_in_flight';
+  }
+
+  inFlightDraftIdsRef.current.add(draftId);
+  const seq = activeParseSeqRef.current + 1;
+  activeParseSeqRef.current = seq;
+  const isCurrent = (): boolean => mountedRef.current && activeParseSeqRef.current === seq;
+
+  try {
+    params.onStart(seq);
+    const result = await params.execute(isCurrent);
+    if (!isCurrent()) {
+      return 'stale_ignored';
+    }
+    await params.onResult(result);
+    return 'completed';
+  } catch (error: unknown) {
+    if (!isCurrent()) {
+      return 'stale_ignored';
+    }
+    await params.onError(error);
+    return 'error_handled';
+  } finally {
+    inFlightDraftIdsRef.current.delete(draftId);
+  }
+}
+
 export function TreasurerRecordFlowScreen({
   profile,
   isOnline,
@@ -132,15 +188,25 @@ export function TreasurerRecordFlowScreen({
   const [openDuesLoadingFlatId, setOpenDuesLoadingFlatId] = useState<string | null>(null);
   const [openDuesError, setOpenDuesError] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const activeParseSeqRef = useRef(0);
+  const inFlightDraftIdsRef = useRef<Set<string>>(new Set());
+
+  const switchMode = useCallback((nextMode: TreasurerRecordViewMode) => {
+    activeParseSeqRef.current += 1;
+    setMode(nextMode);
+  }, []);
+
   useEffect(() => {
+    activeParseSeqRef.current += 1;
     setMode(initialMode);
   }, [initialMode]);
 
-  const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      activeParseSeqRef.current += 1;
     };
   }, []);
 
@@ -189,68 +255,109 @@ export function TreasurerRecordFlowScreen({
 
   const startParseForDraft = useCallback(
     async (draft: PendingDraftRecord, isRetryAfterFailure: boolean) => {
+      if (inFlightDraftIdsRef.current.has(draft.id)) {
+        return;
+      }
+
       if (!isOnline || apiBaseUrl.trim().length === 0 || accessToken === null) {
-        await refreshDrafts();
-        setMode('queue');
+        activeParseSeqRef.current += 1;
+        try {
+          await refreshDrafts();
+        } catch {
+          // Non-fatal: still transition to offline queue
+        }
+        if (mountedRef.current) {
+          setMode('queue');
+        }
         return;
       }
 
-      setParsingState({
-        draft,
-        status: 'in_progress',
-        currentStep: draft.input_mode === 'voice' ? 'uploading' : 'parsing',
-        showEscapeHatch: false,
-        errorCode: null,
-        errorMessage: null,
-        retryAfterSeconds: null,
-      });
-      setMode('parsing');
+      try {
+        await executeGuardedParseOperation({
+          draftId: draft.id,
+          mountedRef,
+          activeParseSeqRef,
+          inFlightDraftIdsRef,
+          onStart: () => {
+            setParsingState({
+              draft,
+              status: 'in_progress',
+              currentStep: draft.input_mode === 'voice' ? 'uploading' : 'parsing',
+              showEscapeHatch: false,
+              errorCode: null,
+              errorMessage: null,
+              retryAfterSeconds: null,
+            });
+            setMode('parsing');
+          },
+          execute: async (isCurrent) => {
+            const result = await runParseDraftPipeline({
+              draft,
+              userId: profile.user_id,
+              apiBaseUrl,
+              accessToken,
+              storagePort: voiceStorage,
+              draftsRepo,
+              entriesRepo: draftsRepo,
+              isRetryAfterFailure,
+              onProgress: (update) => {
+                if (isCurrent()) {
+                  setParsingState((prev) =>
+                    prev !== null ? { ...prev, currentStep: update.step } : null,
+                  );
+                }
+              },
+              onEscapeHatchAvailable: () => {
+                if (isCurrent()) {
+                  setParsingState((prev) =>
+                    prev !== null ? { ...prev, showEscapeHatch: true } : null,
+                  );
+                }
+              },
+            });
 
-      const result = await runParseDraftPipeline({
-        draft,
-        userId: profile.user_id,
-        apiBaseUrl,
-        accessToken,
-        storagePort: voiceStorage,
-        draftsRepo,
-        entriesRepo: draftsRepo,
-        isRetryAfterFailure,
-        onProgress: (update) => {
-          if (mountedRef.current) {
-            setParsingState((prev) =>
-              prev !== null ? { ...prev, currentStep: update.step } : null,
-            );
-          }
-        },
-        onEscapeHatchAvailable: () => {
-          if (mountedRef.current) {
-            setParsingState((prev) => (prev !== null ? { ...prev, showEscapeHatch: true } : null));
-          }
-        },
-      });
+            if (mountedRef.current) {
+              await refreshDrafts();
+            }
 
-      if (!mountedRef.current) {
-        return;
+            return result;
+          },
+          onResult: (result) => {
+            if (result.ok) {
+              setParsingState(null);
+              setActivePreviewDraftId(result.draft.id);
+              setMode('preview');
+              return;
+            }
+
+            setParsingState({
+              draft: result.draft,
+              status: 'parse_failed',
+              currentStep: 'parsing',
+              showEscapeHatch: true,
+              errorCode: result.errorCode,
+              errorMessage: result.errorMessage,
+              retryAfterSeconds: result.retryAfterSeconds ?? null,
+            });
+          },
+          onError: (error) => {
+            setParsingState({
+              draft,
+              status: 'parse_failed',
+              currentStep: 'parsing',
+              showEscapeHatch: true,
+              errorCode: 'UNKNOWN_ERROR',
+              errorMessage:
+                error instanceof Error && error.message.trim().length > 0
+                  ? error.message
+                  : 'Unexpected error while parsing draft. Please retry or enter manually.',
+              retryAfterSeconds: null,
+            });
+          },
+        });
+      } catch {
+        // Defensive guard so startParseForDraft never emits an unhandled rejection
       }
-
-      await refreshDrafts();
-
-      if (result.ok) {
-        setParsingState(null);
-        setActivePreviewDraftId(result.draft.id);
-        setMode('preview');
-        return;
-      }
-
-      setParsingState({
-        draft: result.draft,
-        status: 'parse_failed',
-        currentStep: 'parsing',
-        showEscapeHatch: true,
-        errorCode: result.errorCode,
-        errorMessage: result.errorMessage,
-        retryAfterSeconds: result.retryAfterSeconds ?? null,
-      });
     },
     [accessToken, apiBaseUrl, draftsRepo, isOnline, profile.user_id, refreshDrafts, voiceStorage],
   );
@@ -371,7 +478,7 @@ export function TreasurerRecordFlowScreen({
           }}
           onEnterManually={() => {
             setParsingState(null);
-            setMode('manual');
+            switchMode('manual');
           }}
           testID="record-flow-parse-overlay"
         />
@@ -389,7 +496,7 @@ export function TreasurerRecordFlowScreen({
               variant="ghost"
               onPress={() => {
                 setActivePreviewDraftId(null);
-                setMode('home');
+                switchMode('home');
                 void refreshDrafts();
               }}
               testID="record-flow-back-from-preview-loading"
@@ -433,7 +540,7 @@ export function TreasurerRecordFlowScreen({
             variant="ghost"
             onPress={() => {
               setActivePreviewDraftId(null);
-              setMode('home');
+              switchMode('home');
               void refreshDrafts();
             }}
             testID="record-flow-back-from-preview"
@@ -465,12 +572,12 @@ export function TreasurerRecordFlowScreen({
           onTransactionSaved={handlePreviewTransactionSaved}
           onDraftDiscarded={() => {
             setActivePreviewDraftId(null);
-            setMode('home');
+            switchMode('home');
             void refreshDrafts();
           }}
           onComplete={() => {
             setActivePreviewDraftId(null);
-            setMode('home');
+            switchMode('home');
             void refreshDrafts();
           }}
           testID="record-flow-multi-entry-preview"
@@ -486,7 +593,7 @@ export function TreasurerRecordFlowScreen({
           <SeniorButton
             label="Back to Record Home"
             variant="ghost"
-            onPress={() => setMode('home')}
+            onPress={() => switchMode('home')}
             testID="record-flow-back-from-queue"
           />
         </View>
@@ -498,9 +605,9 @@ export function TreasurerRecordFlowScreen({
           syncSingleDraft={handleSyncSingleDraft}
           onReviewAndConfirm={(draftId) => {
             setActivePreviewDraftId(draftId);
-            setMode('preview');
+            switchMode('preview');
           }}
-          onEnterManually={() => setMode('manual')}
+          onEnterManually={() => switchMode('manual')}
           onDiscardDraft={handleDiscardQueueDraft}
           onSyncCompleted={() => {
             void refreshDrafts();
@@ -518,7 +625,7 @@ export function TreasurerRecordFlowScreen({
           <SeniorButton
             label="Back to Voice & Text"
             variant="ghost"
-            onPress={() => setMode('home')}
+            onPress={() => switchMode('home')}
             testID="record-flow-back-from-manual"
           />
         </View>
@@ -550,10 +657,10 @@ export function TreasurerRecordFlowScreen({
         pendingDraftsCount={pendingDraftsCount}
         onVoiceDraftCaptured={handleDraftCaptured}
         onTextDraftCaptured={handleDraftCaptured}
-        onOpenManualForm={() => setMode('manual')}
+        onOpenManualForm={() => switchMode('manual')}
         onOpenPendingDrafts={() => {
           void refreshDrafts();
-          setMode('queue');
+          switchMode('queue');
         }}
         testID="record-flow-capture-home"
       />
