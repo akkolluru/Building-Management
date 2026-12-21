@@ -73,6 +73,12 @@ describe('IST date and month helpers', () => {
     expect(addDaysIsoDate('2026-01-01', -1)).toBe('2025-12-31');
     expect(() => addDaysIsoDate('2026-01-01', 0.5)).toThrowError(DateValidationError);
     expect(() => addDaysIsoDate('0000-01-01', -1)).toThrowError(DateValidationError);
+    expect(() => addDaysIsoDate('2026-01-01', Number.MAX_SAFE_INTEGER)).toThrowError(
+      DateValidationError,
+    );
+    expect(() => addDaysIsoDate('2026-01-01', -Number.MAX_SAFE_INTEGER)).toThrowError(
+      DateValidationError,
+    );
 
     expect(monthStartDate('2024-02')).toBe('2024-02-01');
     expect(monthEndDate('2024-02')).toBe('2024-02-29');

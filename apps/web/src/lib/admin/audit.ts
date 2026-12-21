@@ -220,6 +220,10 @@ export function formatAuditAction(action: AuditAction): string {
   return AUDIT_ACTION_LABELS[action] ?? action;
 }
 
+function stripNullBytes(value: string): string {
+  return value.replace(/\0/g, '');
+}
+
 /**
  * Builds a canonical `/admin/audit` deep-link href with optional pre-populated filters.
  */
@@ -231,11 +235,13 @@ export function buildAuditTrailHref(filters: AuditFilters): string {
   if (filters.action) {
     params.set('action', filters.action);
   }
-  if (filters.actor_id?.trim()) {
-    params.set('actor_id', filters.actor_id.trim());
+  const actorId = filters.actor_id ? stripNullBytes(filters.actor_id).trim() : '';
+  if (actorId) {
+    params.set('actor_id', actorId);
   }
-  if (filters.entity_id?.trim()) {
-    params.set('entity_id', filters.entity_id.trim());
+  const entityId = filters.entity_id ? stripNullBytes(filters.entity_id).trim() : '';
+  if (entityId) {
+    params.set('entity_id', entityId);
   }
   const query = params.toString();
   return query.length > 0 ? `/admin/audit?${query}` : '/admin/audit';
@@ -243,9 +249,9 @@ export function buildAuditTrailHref(filters: AuditFilters): string {
 
 function getFirstParam(value: string | string[] | undefined): string {
   if (Array.isArray(value)) {
-    return (value[0] ?? '').trim();
+    return stripNullBytes(value[0] ?? '').trim();
   }
-  return (value ?? '').trim();
+  return stripNullBytes(value ?? '').trim();
 }
 
 /**
@@ -323,10 +329,13 @@ export async function fetchAuditLogsPage(
   if (filters.action) {
     query = query.eq('action', filters.action);
   }
-  if (filters.actor_id?.trim()) {
-    query = query.eq('actor_id', filters.actor_id.trim());
+  const actorId = filters.actor_id ? stripNullBytes(filters.actor_id).trim() : '';
+  if (actorId) {
+    query = query.eq('actor_id', actorId);
   }
-  const boundedEntityId = filters.entity_id?.trim().slice(0, MAX_AUDIT_ENTITY_ID_LENGTH).trim();
+  const boundedEntityId = filters.entity_id
+    ? stripNullBytes(filters.entity_id).trim().slice(0, MAX_AUDIT_ENTITY_ID_LENGTH).trim()
+    : '';
   if (boundedEntityId) {
     query = query.eq('entity_id', boundedEntityId);
   }

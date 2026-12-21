@@ -174,12 +174,16 @@ const AI_INPUT_MODE_LABELS: Readonly<Record<AiInputMode, string>> = {
   text: 'Text',
 };
 
+function stripNullBytes(value: string): string {
+  return value.replace(/\0/g, '');
+}
+
 function firstParam(value: string | string[] | undefined): string | undefined {
   if (typeof value === 'string') {
-    return value;
+    return stripNullBytes(value);
   }
   if (Array.isArray(value)) {
-    return value[0];
+    return typeof value[0] === 'string' ? stripNullBytes(value[0]) : undefined;
   }
   return undefined;
 }
@@ -228,7 +232,7 @@ export function buildAiInspectorHref(filters: Partial<AiInspectorFilters>): stri
   if (filters.input_mode && filters.input_mode !== 'all') {
     params.set('input_mode', filters.input_mode);
   }
-  const trimmedSearch = filters.search?.trim() ?? '';
+  const trimmedSearch = stripNullBytes(filters.search ?? '').trim();
   if (trimmedSearch.length > 0) {
     params.set('search', trimmedSearch);
   }
@@ -245,7 +249,7 @@ export function buildAiInspectorHref(filters: Partial<AiInspectorFilters>): stri
  * Strips filter delimiter characters (commas, parentheses) and escapes SQL LIKE wildcards.
  */
 export function sanitizePostgrestIlikeTerm(raw: string): string {
-  return raw
+  return stripNullBytes(raw)
     .trim()
     .replace(/[,()]/g, ' ')
     .replace(/\\/g, '\\\\')
@@ -472,12 +476,12 @@ function formatFieldLabel(field: string): string {
     .join(' ');
 }
 
-function formatDiffValue(field: string, value: unknown): string {
+export function formatDiffValue(field: string, value: unknown): string {
   if (value === null || value === undefined) {
     return '—';
   }
 
-  if (field.endsWith('_paise') && typeof value === 'number' && Number.isFinite(value)) {
+  if (field.endsWith('_paise') && typeof value === 'number' && Number.isSafeInteger(value)) {
     return `${formatPaiseToInr(value)} (${value} paise)`;
   }
 
