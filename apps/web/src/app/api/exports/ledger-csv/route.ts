@@ -11,9 +11,77 @@ import {
 } from '@/lib/member/ledger';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
 const EXPORT_PAGE_SIZE = 1000;
-const MAX_EXPORT_PAGES = 500;
+const MAX_EXPORT_PAGES = 100;
+const RATE_LIMIT_MAX_REQUESTS = 10;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const MAX_CONCURRENT_EXPORTS_PER_USER = 2;
+
+const requestTimestampsByUser = new Map<string, number[]>();
+const activeExportsByUser = new Map<string, number>();
+
+function acquireExportSlot(userId: string): NextResponse | null {
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const recentTimestamps = (requestTimestampsByUser.get(userId) ?? []).filter(
+    (timestamp) => timestamp > cutoff,
+  );
+
+  if (recentTimestamps.length === 0) {
+    requestTimestampsByUser.delete(userId);
+  } else {
+    requestTimestampsByUser.set(userId, recentTimestamps);
+  }
+
+  if (recentTimestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const oldestTimestamp = recentTimestamps[0]!;
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((oldestTimestamp + RATE_LIMIT_WINDOW_MS - now) / 1000),
+    );
+    return jsonNoStore(
+      { error: 'Too many CSV export requests. Please wait before trying again.' },
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(retryAfterSeconds),
+        },
+      },
+    );
+  }
+
+  const activeCount = activeExportsByUser.get(userId) ?? 0;
+  if (activeCount >= MAX_CONCURRENT_EXPORTS_PER_USER) {
+    return jsonNoStore(
+      {
+        error:
+          'Too many concurrent CSV export requests. Please wait for an active export to finish.',
+      },
+      {
+        status: 429,
+        headers: {
+          'Retry-After': '5',
+        },
+      },
+    );
+  }
+
+  recentTimestamps.push(now);
+  requestTimestampsByUser.set(userId, recentTimestamps);
+  activeExportsByUser.set(userId, activeCount + 1);
+  return null;
+}
+
+function releaseExportSlot(userId: string): void {
+  const current = activeExportsByUser.get(userId) ?? 0;
+  if (current <= 1) {
+    activeExportsByUser.delete(userId);
+  } else {
+    activeExportsByUser.set(userId, current - 1);
+  }
+}
 
 type FilterParseResult =
   | { ok: true; filter: LedgerFilter }
@@ -209,10 +277,7 @@ function mapLedgerQueryError(error: {
     return jsonNoStore({ error: 'Forbidden: insufficient permissions.' }, { status: 403 });
   }
   if (error.code === '22023' || error.code === '22P02') {
-    return jsonNoStore(
-      { error: error.message?.trim() || 'Invalid ledger filter parameters.' },
-      { status: 400 },
-    );
+    return jsonNoStore({ error: 'Invalid ledger filter parameters.' }, { status: 400 });
   }
   return jsonNoStore({ error: 'Failed to export ledger CSV.' }, { status: 500 });
 }
@@ -241,6 +306,10 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
 
   const filter = parsedFilter.filter;
+  const rateLimitResponse = acquireExportSlot(auth.user.id);
+  if (rateLimitResponse) {
+    return rateLimitResponse;
+  }
 
   try {
     const seenIds = new Set<string>();
@@ -332,5 +401,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       err instanceof Error ? err.message : 'unexpected error',
     );
     return jsonNoStore({ error: 'Failed to export ledger CSV.' }, { status: 500 });
+  } finally {
+    releaseExportSlot(auth.user.id);
   }
 }

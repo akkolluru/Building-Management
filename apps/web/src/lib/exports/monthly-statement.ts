@@ -26,6 +26,7 @@ import { parseActiveUserDisplayNames } from '@/lib/member/ledger';
 import { parseFlatMaintenanceGrid } from '@/lib/member/maintenance';
 
 export const TRANSACTIONS_PAGE_SIZE = 1000;
+export const MAX_STATEMENT_PAGES = 100;
 const FALLBACK_CREATOR_NAME = 'Committee Member';
 
 const SafeIntSchema = z.number().int().safe();
@@ -207,16 +208,24 @@ function mapRawTransactionRow(
   };
 }
 
-async function fetchActiveTransactionsInPeriod(
+export async function fetchActiveTransactionsInPeriod(
   supabase: SupabaseClient,
   periodStartDate: string,
   periodEndDate: string,
   displayNamesById: ReadonlyMap<string, string>,
 ): Promise<MonthlyStatementTransactionRow[]> {
+  const seenIds = new Set<string>();
   const rows: MonthlyStatementTransactionRow[] = [];
-  let offset = 0;
+  let pageCount = 0;
 
   while (true) {
+    if (pageCount >= MAX_STATEMENT_PAGES) {
+      throw new Error(
+        `Monthly statement transactions exceeded maximum page limit (${MAX_STATEMENT_PAGES}).`,
+      );
+    }
+
+    const offset = pageCount * TRANSACTIONS_PAGE_SIZE;
     const { data, error } = await supabase
       .from('transactions')
       .select(
@@ -241,15 +250,30 @@ async function fetchActiveTransactionsInPeriod(
       );
     }
 
-    for (const rawRow of parsedChunk.data) {
-      rows.push(mapRawTransactionRow(rawRow, displayNamesById));
+    if (parsedChunk.data.length === 0) {
+      break;
     }
+
+    let added = 0;
+    for (const rawRow of parsedChunk.data) {
+      if (!seenIds.has(rawRow.id)) {
+        seenIds.add(rawRow.id);
+        rows.push(mapRawTransactionRow(rawRow, displayNamesById));
+        added += 1;
+      }
+    }
+
+    if (added === 0) {
+      throw new Error(
+        `Monthly statement transaction pagination stalled on duplicate page at offset ${offset}.`,
+      );
+    }
+
+    pageCount += 1;
 
     if (parsedChunk.data.length < TRANSACTIONS_PAGE_SIZE) {
       break;
     }
-
-    offset += TRANSACTIONS_PAGE_SIZE;
   }
 
   return rows;

@@ -11,6 +11,75 @@ import {
 } from '@/lib/exports/monthly-statement';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
+
+const RATE_LIMIT_MAX_REQUESTS = 10;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const MAX_CONCURRENT_EXPORTS_PER_USER = 2;
+
+const requestTimestampsByUser = new Map<string, number[]>();
+const activeExportsByUser = new Map<string, number>();
+
+function acquireExportSlot(userId: string): NextResponse | null {
+  const now = Date.now();
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const recentTimestamps = (requestTimestampsByUser.get(userId) ?? []).filter(
+    (timestamp) => timestamp > cutoff,
+  );
+
+  if (recentTimestamps.length === 0) {
+    requestTimestampsByUser.delete(userId);
+  } else {
+    requestTimestampsByUser.set(userId, recentTimestamps);
+  }
+
+  if (recentTimestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
+    const oldestTimestamp = recentTimestamps[0]!;
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((oldestTimestamp + RATE_LIMIT_WINDOW_MS - now) / 1000),
+    );
+    return jsonNoStore(
+      { error: 'Too many PDF export requests. Please wait before trying again.' },
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(retryAfterSeconds),
+        },
+      },
+    );
+  }
+
+  const activeCount = activeExportsByUser.get(userId) ?? 0;
+  if (activeCount >= MAX_CONCURRENT_EXPORTS_PER_USER) {
+    return jsonNoStore(
+      {
+        error:
+          'Too many concurrent PDF export requests. Please wait for an active export to finish.',
+      },
+      {
+        status: 429,
+        headers: {
+          'Retry-After': '5',
+        },
+      },
+    );
+  }
+
+  recentTimestamps.push(now);
+  requestTimestampsByUser.set(userId, recentTimestamps);
+  activeExportsByUser.set(userId, activeCount + 1);
+  return null;
+}
+
+function releaseExportSlot(userId: string): void {
+  const current = activeExportsByUser.get(userId) ?? 0;
+  if (current <= 1) {
+    activeExportsByUser.delete(userId);
+  } else {
+    activeExportsByUser.set(userId, current - 1);
+  }
+}
 
 export async function GET(request: Request): Promise<NextResponse> {
   const auth = await requireApiRole(request, ['admin']);
@@ -34,6 +103,10 @@ export async function GET(request: Request): Promise<NextResponse> {
   }
 
   const month = parsedMonth.data;
+  const rateLimitResponse = acquireExportSlot(auth.user.id);
+  if (rateLimitResponse) {
+    return rateLimitResponse;
+  }
 
   try {
     const statementData = await assembleMonthlyStatementData(auth.supabase, month);
@@ -63,5 +136,7 @@ export async function GET(request: Request): Promise<NextResponse> {
     }
 
     return jsonNoStore({ error: 'Failed to generate monthly statement PDF.' }, { status: 500 });
+  } finally {
+    releaseExportSlot(auth.user.id);
   }
 }
