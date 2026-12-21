@@ -23,7 +23,7 @@ export function buildExpoConfig(env: Record<string, string | undefined> = proces
     name: 'Apartment Ledger',
     slug: 'apartment-maintenance-ledger',
     scheme: 'apartmentledger',
-    version: '0.1.0',
+    version: '1.0.0',
     orientation: 'portrait',
     userInterfaceStyle: 'light',
     android: {
@@ -34,6 +34,7 @@ export function buildExpoConfig(env: Record<string, string | undefined> = proces
     plugins: [
       '@react-native-google-signin/google-signin',
       './plugins/withAndroidSecurityFlags.cjs',
+      './plugins/withReleaseSigningAndProguard.cjs',
     ],
   };
 }
