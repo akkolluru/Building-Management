@@ -69,7 +69,7 @@ describe('MultiEntryPreviewScreen stepper & guardrail helpers', () => {
     expect(canDiscardDraft(2)).toBe(false);
   });
 
-  it('blocks unreviewed, unedited low-confidence (< 0.75) entries and unblocks on ack or edit', () => {
+  it('blocks entries requiring explicit review ack regardless of diff until explicitly acknowledged', () => {
     const lowConfValidation: AiFieldValidationSummary = {
       confidence: 0.65,
       isLowConfidence: true,
@@ -88,6 +88,15 @@ describe('MultiEntryPreviewScreen stepper & guardrail helpers', () => {
       }),
     ).toBe(true);
 
+    // Non-empty diff (e.g. silent default) must NOT bypass explicit review acknowledgment
+    expect(
+      shouldBlockLowConfidenceSubmit({
+        validation: lowConfValidation,
+        hasReviewedLowConfidence: false,
+        confirmedDiff: { description: { parsed: null, confirmed: 'Repairs' } },
+      }),
+    ).toBe(true);
+
     expect(
       shouldBlockLowConfidenceSubmit({
         validation: lowConfValidation,
@@ -96,24 +105,43 @@ describe('MultiEntryPreviewScreen stepper & guardrail helpers', () => {
       }),
     ).toBe(false);
 
+    const highConfMissingFieldValidation: AiFieldValidationSummary = {
+      confidence: 0.95,
+      isLowConfidence: false,
+      missingFields: ['payment_mode'],
+      missingFieldLabels: ['Payment Mode'],
+      ambiguityNotes: null,
+      requiresAttention: true,
+      requiresExplicitReviewAck: true,
+    };
+
     expect(
       shouldBlockLowConfidenceSubmit({
-        validation: lowConfValidation,
+        validation: highConfMissingFieldValidation,
         hasReviewedLowConfidence: false,
-        confirmedDiff: { amount_inr: { parsed: '2500.00', confirmed: '2600.00' } },
+        confirmedDiff: { payment_mode: { parsed: null, confirmed: 'cash' } },
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldBlockLowConfidenceSubmit({
+        validation: highConfMissingFieldValidation,
+        hasReviewedLowConfidence: true,
+        confirmedDiff: { payment_mode: { parsed: null, confirmed: 'cash' } },
       }),
     ).toBe(false);
 
-    const highConfValidation: AiFieldValidationSummary = {
+    const highConfCleanValidation: AiFieldValidationSummary = {
       ...lowConfValidation,
       confidence: 0.9,
       isLowConfidence: false,
+      requiresAttention: false,
       requiresExplicitReviewAck: false,
     };
 
     expect(
       shouldBlockLowConfidenceSubmit({
-        validation: highConfValidation,
+        validation: highConfCleanValidation,
         hasReviewedLowConfidence: false,
         confirmedDiff: {},
       }),

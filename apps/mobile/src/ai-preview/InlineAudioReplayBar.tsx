@@ -112,9 +112,16 @@ export function InlineAudioReplayBar({
     if (!hasAudio || disabled || busy) {
       return;
     }
+    setLocalError(null);
     setBusy(true);
     try {
       await activePlayer.stop();
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : 'Unable to restart voice recording.';
+      setLocalError(message);
     } finally {
       setBusy(false);
     }

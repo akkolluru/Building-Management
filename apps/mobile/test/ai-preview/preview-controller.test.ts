@@ -12,6 +12,7 @@ import {
   discardDraft,
   loadDraftPreviewSession,
   mapParsedEntryToEditorValues,
+  shouldBlockLowConfidenceSubmit,
   skipDraftEntry,
   type SupabaseAiPreviewRpcClient,
   type TransactionCreatorPort,
@@ -640,5 +641,165 @@ describe('MOB-12 crash-safe multi-entry preview controller', () => {
       flat_number: { parsed: '101', confirmed: '204' },
       maintenance_months: { parsed: ['2026-12'], confirmed: ['2026-11', '2026-12'] },
     });
+  });
+
+  it('requires explicit review ack for high-confidence entries with null required fields and blocks silent-default bypass', () => {
+    // Repro 1: High confidence (>= 0.75) with null type, payment_mode, transaction_date
+    const highConfWithNulls: ParsedEntryDto = {
+      entry_index: 0,
+      type: null,
+      transfer_direction: null,
+      amount_inr: '800.00',
+      payment_mode: null,
+      category_slug: 'repairs',
+      description: 'Plumber repair',
+      transaction_date: null,
+      flat_number: null,
+      maintenance_months: [],
+      confidence: 0.95,
+      ambiguity_notes: null,
+    };
+
+    const mapped = mapParsedEntryToEditorValues({
+      entry: highConfWithNulls,
+      categories: CATEGORIES,
+      flats: FLATS,
+      fallbackDateIst: '2026-12-20',
+    });
+
+    expect(mapped.validation.isLowConfidence).toBe(false);
+    expect(mapped.validation.missingFields).toEqual(
+      expect.arrayContaining(['type', 'payment_mode', 'transaction_date']),
+    );
+    expect(mapped.validation.requiresExplicitReviewAck).toBe(true);
+
+    const silentDefaultsPayload = makeSubmitPayload('req-null-defaults', {
+      fields: {
+        type: 'debit',
+        transfer_direction: null,
+        payment_mode: 'cash',
+        amount_paise: 80_000,
+        category_id: CAT_REPAIR_ID,
+        description: 'Plumber repair',
+        transaction_date: '2026-12-20',
+        receipt_storage_path: null,
+      },
+      allocations: [],
+      categorySlug: 'repairs',
+      flatId: null,
+      flatNumber: null,
+      selectedMonths: [],
+    });
+
+    const diff = buildConfirmedDiff(highConfWithNulls, silentDefaultsPayload);
+    expect(Object.keys(diff).length).toBeGreaterThan(0);
+
+    // Must remain blocked until explicitly acknowledged despite non-empty diff
+    expect(
+      shouldBlockLowConfidenceSubmit({
+        validation: mapped.validation,
+        hasReviewedLowConfidence: false,
+        confirmedDiff: diff,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldBlockLowConfidenceSubmit({
+        validation: mapped.validation,
+        hasReviewedLowConfidence: true,
+        confirmedDiff: diff,
+      }),
+    ).toBe(false);
+  });
+
+  it('blocks low-confidence entry with description: null from bypassing review via category-name default diff', () => {
+    // Repro 2: Low confidence (< 0.75) with description: null -> form defaults description to category name
+    const lowConfNullDesc: ParsedEntryDto = {
+      entry_index: 0,
+      type: 'debit',
+      transfer_direction: null,
+      amount_inr: '800.00',
+      payment_mode: 'cash',
+      category_slug: 'repairs',
+      description: null,
+      transaction_date: '2026-12-20',
+      flat_number: null,
+      maintenance_months: [],
+      confidence: 0.6,
+      ambiguity_notes: 'Background noise during recording',
+    };
+
+    const mapped = mapParsedEntryToEditorValues({
+      entry: lowConfNullDesc,
+      categories: CATEGORIES,
+      flats: FLATS,
+      fallbackDateIst: '2026-12-20',
+    });
+    expect(mapped.validation.isLowConfidence).toBe(true);
+    expect(mapped.validation.requiresExplicitReviewAck).toBe(true);
+
+    const defaultDescPayload = makeSubmitPayload('req-low-conf-null-desc', {
+      fields: {
+        type: 'debit',
+        transfer_direction: null,
+        payment_mode: 'cash',
+        amount_paise: 80_000,
+        category_id: CAT_REPAIR_ID,
+        description: 'Repairs & Plumbing',
+        transaction_date: '2026-12-20',
+        receipt_storage_path: null,
+      },
+      allocations: [],
+      categorySlug: 'repairs',
+      flatId: null,
+      flatNumber: null,
+      selectedMonths: [],
+    });
+
+    const diff = buildConfirmedDiff(lowConfNullDesc, defaultDescPayload);
+    expect(diff).toEqual({
+      description: { parsed: null, confirmed: 'Repairs & Plumbing' },
+    });
+
+    // Must STILL block until review checkbox is explicitly checked
+    expect(
+      shouldBlockLowConfidenceSubmit({
+        validation: mapped.validation,
+        hasReviewedLowConfidence: false,
+        confirmedDiff: diff,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldBlockLowConfidenceSubmit({
+        validation: mapped.validation,
+        hasReviewedLowConfidence: true,
+        confirmedDiff: diff,
+      }),
+    ).toBe(false);
+  });
+
+  it('resumes a crashed submitting entry at index 0 before pending entry at index 1', async () => {
+    const { executor, draftsRepo } = await setupSeededStore();
+
+    // Simulate app crash right after marking Entry 0 as 'submitting'
+    await draftsRepo.updateEntryStatus(USER_ID, 'entry-0', 'submitting', {
+      transactionId: null,
+      errorMessage: null,
+    });
+
+    const rebooted = new PendingDraftsRepository(
+      InMemorySqliteExecutor.fromSnapshot(executor.exportSnapshot()),
+    );
+    const resumed = await loadDraftPreviewSession({
+      userId: USER_ID,
+      draftId: DRAFT_ID,
+      draftsRepo: rebooted,
+    });
+
+    expect(resumed.activeEntry?.id).toBe('entry-0');
+    expect(resumed.activeEntry?.entry_index).toBe(0);
+    expect(resumed.activeEntry?.status).toBe('submitting');
+    expect(resumed.activeEntryPosition).toBe(1);
   });
 });

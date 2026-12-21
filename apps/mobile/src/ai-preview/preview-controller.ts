@@ -128,7 +128,7 @@ function buildSessionState(
     }
   }
 
-  const activeEntry = pendingEntries.find((e) => e.status === 'pending') ?? pendingEntries[0] ?? null;
+  const activeEntry = pendingEntries[0] ?? null;
   const activeIdx = activeEntry ? ordered.findIndex((e) => e.id === activeEntry.id) : -1;
 
   return {
@@ -285,7 +285,7 @@ export function mapParsedEntryToEditorValues(input: MapParsedEntryInput): Mapped
     missingFieldLabels: missingFields.map((key) => MISSING_FIELD_LABELS[key]),
     ambiguityNotes,
     requiresAttention: isLowConfidence || missingFields.length > 0 || ambiguityNotes !== null,
-    requiresExplicitReviewAck: isLowConfidence,
+    requiresExplicitReviewAck: isLowConfidence || missingFields.length > 0,
   };
 
   const initialValues: TransactionEditorInitialValues = {

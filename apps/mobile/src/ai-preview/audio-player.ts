@@ -1,4 +1,4 @@
-import type { AudioPlayer, AudioStatus } from 'expo-audio';
+import type { AudioPlayer, AudioStatus, createAudioPlayer } from 'expo-audio';
 
 export interface AudioPlaybackStatus {
   isLoaded: boolean;
@@ -50,21 +50,44 @@ function secondsToMs(seconds: number): number {
   return Math.round(seconds * 1000);
 }
 
+export interface ExpoAudioModuleLike {
+  createAudioPlayer: typeof createAudioPlayer;
+}
+
+export type ExpoAudioModuleLoader = () => Promise<ExpoAudioModuleLike>;
+
 /**
  * Production `AudioPlayerPort` backed by `expo-audio`.
  * Dynamically imports `expo-audio` inside `load()` so Vitest/Node test runs never
  * evaluate React Native native modules.
  */
 export class ExpoAudioPlayerPort implements AudioPlayerPort {
+  private readonly loadExpoAudio: ExpoAudioModuleLoader;
   private player: AudioPlayer | null = null;
   private statusSubscription: { remove(): void } | null = null;
   private readonly listeners = new Set<AudioStatusListener>();
   private status: AudioPlaybackStatus = { ...INITIAL_AUDIO_PLAYBACK_STATUS };
+  private loadGeneration = 0;
+
+  constructor(loadExpoAudio: ExpoAudioModuleLoader = () => import('expo-audio')) {
+    this.loadExpoAudio = loadExpoAudio;
+  }
 
   private emit(next: AudioPlaybackStatus): void {
     this.status = next;
     for (const listener of this.listeners) {
       listener(next);
+    }
+  }
+
+  private detachCurrentPlayer(): void {
+    if (this.statusSubscription) {
+      this.statusSubscription.remove();
+      this.statusSubscription = null;
+    }
+    if (this.player) {
+      this.player.remove();
+      this.player = null;
     }
   }
 
@@ -85,10 +108,21 @@ export class ExpoAudioPlayerPort implements AudioPlayerPort {
       throw new Error('Audio URI must be a non-empty string.');
     }
 
-    await this.release();
+    const generation = ++this.loadGeneration;
+    this.detachCurrentPlayer();
+    this.emit({ ...INITIAL_AUDIO_PLAYBACK_STATUS });
 
-    const ExpoAudio = await import('expo-audio');
+    const ExpoAudio = await this.loadExpoAudio();
+    if (generation !== this.loadGeneration) {
+      return;
+    }
+
     const player = ExpoAudio.createAudioPlayer({ uri: trimmed }, { updateInterval: 250 });
+    if (generation !== this.loadGeneration) {
+      player.remove();
+      return;
+    }
+
     this.player = player;
 
     this.statusSubscription = player.addListener('playbackStatusUpdate', (rawStatus) => {
@@ -147,14 +181,8 @@ export class ExpoAudioPlayerPort implements AudioPlayerPort {
   }
 
   async release(): Promise<void> {
-    if (this.statusSubscription) {
-      this.statusSubscription.remove();
-      this.statusSubscription = null;
-    }
-    if (this.player) {
-      this.player.remove();
-      this.player = null;
-    }
+    this.loadGeneration += 1;
+    this.detachCurrentPlayer();
     this.emit({ ...INITIAL_AUDIO_PLAYBACK_STATUS });
   }
 

@@ -110,21 +110,20 @@ export function canDiscardDraft(confirmedCount: number): boolean {
 }
 
 /**
- * Blocks Confirm & Save when AI confidence is `< 0.75` and the Treasurer has neither
- * explicitly acknowledged the low-confidence warning nor edited any parsed field.
+ * Blocks Confirm & Save whenever `validation.requiresExplicitReviewAck` is true
+ * (low confidence `< 0.75` OR any `null`/missing required field) until the Treasurer
+ * explicitly checks the review confirmation box.
+ * Never relies on diff non-emptiness so silent UI defaults cannot bypass review.
  */
 export function shouldBlockLowConfidenceSubmit(input: {
   validation: AiFieldValidationSummary;
   hasReviewedLowConfidence: boolean;
-  confirmedDiff: ConfirmedDiffRecord;
+  confirmedDiff?: ConfirmedDiffRecord | undefined;
 }): boolean {
   if (!input.validation.requiresExplicitReviewAck) {
     return false;
   }
-  if (input.hasReviewedLowConfidence) {
-    return false;
-  }
-  return Object.keys(input.confirmedDiff).length === 0;
+  return !input.hasReviewedLowConfidence;
 }
 
 interface LoadState {
@@ -248,7 +247,7 @@ export function MultiEntryPreviewScreen({
         })
       ) {
         const msg =
-          'Low confidence entry: please check the review confirmation box above or edit a field before saving.';
+          'Review required: please check the confirmation box above to confirm you reviewed the highlighted details before saving.';
         setActionError(msg);
         throw new Error(msg);
       }
@@ -537,7 +536,7 @@ export function MultiEntryPreviewScreen({
               >
                 {hasReviewedActiveEntry
                   ? '✓ Reviewed — ready to confirm'
-                  : 'Tap to confirm you reviewed this low-confidence entry'}
+                  : 'Tap to confirm you reviewed the highlighted details'}
               </Text>
             </Pressable>
           ) : null}

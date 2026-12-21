@@ -1,7 +1,9 @@
 import React from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   type AudioPlaybackStatus,
+  type ExpoAudioModuleLike,
+  ExpoAudioPlayerPort,
   formatAudioDuration,
   InlineAudioReplayBar,
   InMemoryAudioPlayerPort,
@@ -107,5 +109,32 @@ describe('InlineAudioReplayBar component contract', () => {
       testID: 'replay-bar-disabled',
     });
     expect(withoutAudio.props.audioUri).toBeNull();
+  });
+});
+
+describe('ExpoAudioPlayerPort async load/release race safety', () => {
+  it('aborts stale load() if release() is called while dynamic import is in flight', async () => {
+    let resolveImport!: (mod: {
+      createAudioPlayer: ReturnType<typeof vi.fn>;
+    }) => void;
+    const deferredImport = new Promise<{
+      createAudioPlayer: ReturnType<typeof vi.fn>;
+    }>((resolve) => {
+      resolveImport = resolve;
+    });
+
+    const createAudioPlayerMock = vi.fn();
+    const port = new ExpoAudioPlayerPort(
+      () => deferredImport as unknown as Promise<ExpoAudioModuleLike>,
+    );
+
+    const loadPromise = port.load('file:///app-sandbox/documents/pending_drafts/u1/d1.m4a');
+    await port.release();
+
+    resolveImport({ createAudioPlayer: createAudioPlayerMock });
+    await loadPromise;
+
+    expect(createAudioPlayerMock).not.toHaveBeenCalled();
+    await expect(port.play()).rejects.toThrow(/before load/i);
   });
 });
