@@ -1,10 +1,10 @@
 import {
-  ACCOUNTING_TIMEZONE,
   type ActiveUserRole,
   MAX_REQUESTED_NAME_LENGTH,
   type UserRow,
   UuidSchema,
 } from '@repo/shared';
+import { formatDeterministicIstDateTime } from '@/lib/format-ist';
 
 export const ACTIVE_USER_ROLES: readonly ActiveUserRole[] = ['member', 'treasurer', 'admin'];
 export const MAX_GOVERNANCE_REASON_LENGTH = 500;
@@ -69,16 +69,6 @@ export type GovernanceUserResult =
       error: string;
     };
 
-const IST_DATE_TIME_FORMATTER = new Intl.DateTimeFormat('en-IN', {
-  timeZone: ACCOUNTING_TIMEZONE,
-  day: '2-digit',
-  month: 'short',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: true,
-});
-
 /**
  * Formats an ISO timestamp into Asia/Kolkata (IST) display text.
  */
@@ -90,7 +80,7 @@ export function formatIstTimestamp(isoTimestamp: string | null | undefined): str
   if (Number.isNaN(parsed.getTime())) {
     return '—';
   }
-  return `${IST_DATE_TIME_FORMATTER.format(parsed)} IST`;
+  return `${formatDeterministicIstDateTime(parsed)} IST`;
 }
 
 /**

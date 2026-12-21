@@ -1,11 +1,11 @@
 import {
-  ACCOUNTING_TIMEZONE,
   type AuditAction,
   type AuditEntityType,
   type AuditLogRow,
   formatPaiseToInr,
   UuidSchema,
 } from '@repo/shared';
+import { formatDeterministicIstDateTime } from '@/lib/format-ist';
 
 export type { AuditAction, AuditEntityType, AuditLogRow };
 
@@ -190,17 +190,6 @@ const AUDIT_LOG_SELECT =
 const AUDIT_ENTITY_TYPE_SET = new Set<string>(AUDIT_ENTITY_TYPES);
 const AUDIT_ACTION_SET = new Set<string>(AUDIT_ACTIONS);
 
-const IST_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat('en-IN', {
-  timeZone: ACCOUNTING_TIMEZONE,
-  day: '2-digit',
-  month: 'short',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: true,
-});
-
 export function isAuditEntityType(value: string): value is AuditEntityType {
   return AUDIT_ENTITY_TYPE_SET.has(value);
 }
@@ -217,7 +206,7 @@ export function formatAuditTimestampIst(iso: string | null | undefined): string 
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return IST_TIMESTAMP_FORMATTER.format(date);
+  return formatDeterministicIstDateTime(date, { includeSeconds: true });
 }
 
 export function formatAuditEntityType(entityType: AuditEntityType): string {

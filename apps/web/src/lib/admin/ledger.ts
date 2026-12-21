@@ -1,5 +1,4 @@
 import {
-  ACCOUNTING_TIMEZONE,
   CategoryKindSchema,
   IsoDateSchema,
   type LedgerFilter,
@@ -12,6 +11,7 @@ import {
 } from '@repo/shared';
 import { z } from 'zod';
 import { isVersionConflictError } from '@/lib/admin/transaction-mutations';
+import { formatDeterministicIstDateTime } from '@/lib/format-ist';
 import {
   EMPTY_LEDGER_FILTER_DRAFT,
   type LedgerAllocationDto,
@@ -37,16 +37,6 @@ export interface DismissFlagErrorResult {
   isVersionConflict: boolean;
   message: string;
 }
-
-const IST_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat('en-IN', {
-  timeZone: ACCOUNTING_TIMEZONE,
-  day: '2-digit',
-  month: 'short',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: true,
-});
 
 const JoinedCategorySchema = z.object({
   slug: z.string(),
@@ -254,7 +244,7 @@ export function formatIstTimestamp(isoTimestamp: string | null | undefined): str
   if (Number.isNaN(date.getTime())) {
     return '—';
   }
-  return `${IST_TIMESTAMP_FORMATTER.format(date)} IST`;
+  return `${formatDeterministicIstDateTime(date)} IST`;
 }
 
 /**

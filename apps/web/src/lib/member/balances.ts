@@ -1,10 +1,6 @@
-import {
-  ACCOUNTING_TIMEZONE,
-  assertValidIsoDate,
-  formatPaiseToInr,
-  type LiveBalancesDto,
-} from '@repo/shared';
+import { assertValidIsoDate, formatPaiseToInr, type LiveBalancesDto } from '@repo/shared';
 import { z } from 'zod';
+import { formatDeterministicIstTime24 } from '@/lib/format-ist';
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -22,13 +18,6 @@ const UTC_AS_OF_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   day: '2-digit',
   month: 'short',
   year: 'numeric',
-});
-
-const IST_TIME_FORMATTER = new Intl.DateTimeFormat('en-IN', {
-  timeZone: ACCOUNTING_TIMEZONE,
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
 });
 
 export interface NegativeBucketWarning {
@@ -70,7 +59,7 @@ export function formatUpdatedTimeIst(date: Date): string {
   if (Number.isNaN(date.getTime())) {
     throw new Error('Invalid Date passed to formatUpdatedTimeIst.');
   }
-  return `${IST_TIME_FORMATTER.format(date)} IST`;
+  return `${formatDeterministicIstTime24(date)} IST`;
 }
 
 /**

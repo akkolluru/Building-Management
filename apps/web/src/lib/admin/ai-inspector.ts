@@ -1,5 +1,4 @@
 import {
-  ACCOUNTING_TIMEZONE,
   type AiInputMode,
   type AiParseLogRow,
   type AiParseStatus,
@@ -7,6 +6,7 @@ import {
   SIGNED_URL_TTL_SECONDS,
 } from '@repo/shared';
 import { z } from 'zod';
+import { formatDeterministicIstDateTime } from '@/lib/format-ist';
 
 export type { AiInputMode, AiParseLogRow, AiParseStatus };
 
@@ -171,17 +171,6 @@ const AI_INPUT_MODE_LABELS: Readonly<Record<AiInputMode, string>> = {
   voice: 'Voice',
   text: 'Text',
 };
-
-const IST_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat('en-IN', {
-  timeZone: ACCOUNTING_TIMEZONE,
-  day: '2-digit',
-  month: 'short',
-  year: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: true,
-});
 
 function firstParam(value: string | string[] | undefined): string | undefined {
   if (typeof value === 'string') {
@@ -383,7 +372,7 @@ export function formatAiInspectorTimestampIst(iso: string | null | undefined): s
   if (Number.isNaN(parsed.getTime())) {
     return iso;
   }
-  return IST_TIMESTAMP_FORMATTER.format(parsed);
+  return formatDeterministicIstDateTime(parsed, { includeSeconds: true });
 }
 
 export function formatAiParseStatus(status: AiParseStatus): string {
