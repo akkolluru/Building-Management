@@ -162,7 +162,12 @@ export function addDaysIsoDate(isoDate: string, deltaDays: number): string {
   const shifted = new Date(0);
   shifted.setUTCFullYear(year, month - 1, day + deltaDays);
   const outYear = shifted.getUTCFullYear();
-  if (outYear < 0 || outYear > 9999) {
+  if (
+    Number.isNaN(shifted.getTime()) ||
+    !Number.isInteger(outYear) ||
+    outYear < 0 ||
+    outYear > 9999
+  ) {
     throw new DateValidationError(
       'INVALID_DATE_DELTA',
       `Resulting year ${outYear} is outside 0000..9999.`,
