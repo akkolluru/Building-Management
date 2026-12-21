@@ -346,6 +346,27 @@ export class PendingDraftsRepository {
     return result.changes > 0;
   }
 
+  /**
+   * Resets any drafts stranded in an in-flight state (`uploading`, `parsing`,
+   * `submitting`) after an OS kill or crash back to a recoverable status so
+   * cold starts never leave permanently wedged drafts.
+   */
+  async recoverStuckInFlightDrafts(updatedAtIso?: string): Promise<number> {
+    const timestamp = updatedAtIso ?? new Date().toISOString();
+    const result = await this.executor.runAsync(
+      `UPDATE pending_drafts
+       SET status = CASE
+             WHEN ai_parse_log_id IS NULL THEN 'captured_offline'
+             ELSE 'parse_failed'
+           END,
+           updated_at_iso = ?
+       WHERE status IN ('uploading', 'parsing', 'submitting')`,
+      [timestamp],
+    );
+
+    return result.changes;
+  }
+
   async deleteDraft(userId: string, draftId: string): Promise<boolean> {
     const validUserId = assertValidUserId(userId);
     const validDraftId = assertNonEmptyString(draftId, 'draftId');

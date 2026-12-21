@@ -38,6 +38,7 @@ export class MobileStorageService implements MobileStoragePort {
 
   async initialize(): Promise<void> {
     await initializeStorageSchema(this.executor);
+    await this.drafts.recoverStuckInFlightDrafts();
   }
 
   async getReadCache<T>(userId: string, key: ReadCacheKey): Promise<ReadCacheRecord<T> | null> {

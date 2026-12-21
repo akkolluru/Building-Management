@@ -8,11 +8,14 @@ export interface UpdateHttpResponse {
   json: () => Promise<unknown>;
 }
 
+export const DEFAULT_UPDATE_CHECK_TIMEOUT_MS = 10_000;
+
 export type UpdateFetchImpl = (
   input: string,
   init?: {
     method?: string;
     headers?: Record<string, string>;
+    signal?: AbortSignal;
   },
 ) => Promise<UpdateHttpResponse>;
 
@@ -20,6 +23,7 @@ export interface CheckForApkUpdateParams {
   apiBaseUrl: string;
   currentVersionCode: number;
   fetchImpl?: UpdateFetchImpl | undefined;
+  timeoutMs?: number | undefined;
 }
 
 export interface LinkingImpl {
@@ -117,6 +121,7 @@ export async function checkForApkUpdate({
   apiBaseUrl,
   currentVersionCode,
   fetchImpl,
+  timeoutMs = DEFAULT_UPDATE_CHECK_TIMEOUT_MS,
 }: CheckForApkUpdateParams): Promise<AppUpdateInfo | null> {
   if (typeof apiBaseUrl !== 'string') {
     return null;
@@ -137,17 +142,35 @@ export async function checkForApkUpdate({
   }
 
   const endpoint = `${normalizedBaseUrl}/api/app-version`;
+  const effectiveTimeoutMs =
+    Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_UPDATE_CHECK_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, effectiveTimeoutMs);
 
   let response: UpdateHttpResponse;
   try {
-    response = await activeFetch(endpoint, {
+    const requestInit: {
+      method: string;
+      headers: Record<string, string>;
+      signal?: AbortSignal;
+    } = {
       method: 'GET',
       headers: {
         Accept: 'application/json',
       },
+    };
+    Object.defineProperty(requestInit, 'signal', {
+      value: controller.signal,
+      enumerable: false,
+      configurable: true,
     });
+    response = await activeFetch(endpoint, requestInit);
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 
   if (!response.ok || response.status !== 200) {

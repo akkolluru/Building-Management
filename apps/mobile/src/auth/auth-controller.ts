@@ -501,10 +501,24 @@ export class AuthController {
     revocationMessage: string,
   ): Promise<AuthSnapshot> {
     if (userId !== null) {
-      await this.storage.wipeUserData(userId);
+      try {
+        await this.storage.wipeUserData(userId);
+      } catch {
+        // Best-effort SQLite/file wipe; remaining revocation steps must still execute.
+      }
     }
 
-    await this.secretStore.clearAllAuthSecrets();
+    try {
+      await this.secretStore.clearAllAuthSecrets();
+    } catch {
+      // Best-effort SecureStore wipe; remaining revocation steps must still execute.
+    }
+
+    try {
+      await this.supabase.signOut();
+    } catch {
+      // Best-effort Supabase in-memory session/timer reset; remaining steps must still execute.
+    }
 
     try {
       await this.googleSignIn.signOut();

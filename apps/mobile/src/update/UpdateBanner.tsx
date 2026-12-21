@@ -48,7 +48,7 @@ export function UpdateBanner({
   const trimmedNotes = updateInfo.releaseNotes.trim();
 
   const handleDownloadPress = () => {
-    void openApkDownloadInBrowser(updateInfo.downloadUrl, linkingImpl);
+    void openApkDownloadInBrowser(updateInfo.downloadUrl, linkingImpl).catch(() => undefined);
   };
 
   return (

@@ -2,19 +2,72 @@ import type { UserRole } from '@repo/shared';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { AuthSecretStore } from './secure-store.js';
 
+export const DEFAULT_SUPABASE_FETCH_TIMEOUT_MS = 15_000;
+
 export interface CreateMobileSupabaseClientOptions {
   url: string;
   anonKey: string;
   storage: AuthSecretStore;
+  timeoutMs?: number | undefined;
+  fetchImpl?: typeof fetch | undefined;
 }
 
 /**
- * Creates a mobile-configured Supabase client backed by our offline-resilient SecureStoreAdapter.
+ * Wraps `fetch` with an explicit `AbortController` timeout while preserving
+ * any caller-provided `init?.signal` and cleaning up timers/listeners in `finally`.
+ */
+export function createTimeoutFetch(
+  timeoutMs: number = DEFAULT_SUPABASE_FETCH_TIMEOUT_MS,
+  baseFetch?: typeof fetch,
+): typeof fetch {
+  const effectiveTimeoutMs =
+    Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_SUPABASE_FETCH_TIMEOUT_MS;
+
+  return async (input, init) => {
+    const activeFetch = baseFetch ?? globalThis.fetch;
+    const controller = new AbortController();
+    const callerSignal = init?.signal;
+
+    const onCallerAbort = () => {
+      controller.abort();
+    };
+
+    if (callerSignal !== undefined && callerSignal !== null) {
+      if (callerSignal.aborted) {
+        controller.abort();
+      } else {
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+      }
+    }
+
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, effectiveTimeoutMs);
+
+    try {
+      return await activeFetch(input, {
+        ...init,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+      if (callerSignal !== undefined && callerSignal !== null) {
+        callerSignal.removeEventListener('abort', onCallerAbort);
+      }
+    }
+  };
+}
+
+/**
+ * Creates a mobile-configured Supabase client backed by our offline-resilient SecureStoreAdapter
+ * and a timeout-guarded `fetch` implementation.
  */
 export function createMobileSupabaseClient({
   url,
   anonKey,
   storage,
+  timeoutMs = DEFAULT_SUPABASE_FETCH_TIMEOUT_MS,
+  fetchImpl,
 }: CreateMobileSupabaseClientOptions): SupabaseClient {
   if (url.trim().length === 0) {
     throw new Error('Supabase URL must not be empty.');
@@ -29,6 +82,9 @@ export function createMobileSupabaseClient({
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: false,
+    },
+    global: {
+      fetch: createTimeoutFetch(timeoutMs, fetchImpl),
     },
   });
 }
