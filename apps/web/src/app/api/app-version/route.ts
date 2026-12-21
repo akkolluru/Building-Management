@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { type AppVersionResponseDto, AppVersionResponseSchema } from '@repo/shared';
 import { NextResponse } from 'next/server';
 import { createSlidingWindowRateLimiter, jsonNoStore } from '@/lib/api-auth';
@@ -25,17 +26,43 @@ export function resetAppVersionGuardForTest(options?: { enableCacheInTest?: bool
   enableCacheInTest = options?.enableCacheInTest ?? false;
 }
 
+function normalizeValidIp(raw: string | null | undefined): string | null {
+  const candidate = raw?.trim();
+  if (!candidate) {
+    return null;
+  }
+  return isIP(candidate) !== 0 ? candidate.toLowerCase() : null;
+}
+
+function extractRightmostValidIp(headerValue: string | null): string | null {
+  if (!headerValue) {
+    return null;
+  }
+  const parts = headerValue.split(',');
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const valid = normalizeValidIp(parts[i]);
+    if (valid) {
+      return valid;
+    }
+  }
+  return null;
+}
+
 function extractClientIp(request?: Request): string {
   if (!request) {
     return 'unknown';
   }
-  const forwardedFor = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  if (forwardedFor) {
-    return forwardedFor;
+  const vercelForwarded = extractRightmostValidIp(request.headers.get('x-vercel-forwarded-for'));
+  if (vercelForwarded) {
+    return vercelForwarded;
   }
-  const realIp = request.headers.get('x-real-ip')?.trim();
+  const realIp = normalizeValidIp(request.headers.get('x-real-ip'));
   if (realIp) {
     return realIp;
+  }
+  const forwardedFor = extractRightmostValidIp(request.headers.get('x-forwarded-for'));
+  if (forwardedFor) {
+    return forwardedFor;
   }
   return 'unknown';
 }
