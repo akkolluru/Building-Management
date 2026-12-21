@@ -207,6 +207,7 @@ export class AuthController {
   private readonly nowMs: () => number;
   private readonly isOnline: (() => Promise<boolean>) | undefined;
   private readonly listeners = new Set<AuthSnapshotListener>();
+  private authOpGeneration = 0;
 
   private snapshot: AuthSnapshot = {
     status: 'loading',
@@ -245,8 +246,16 @@ export class AuthController {
   }
 
   async signInWithGoogle(): Promise<void> {
+    const gen = this.authOpGeneration;
     const { idToken } = await this.googleSignIn.signIn();
+    if (gen !== this.authOpGeneration) {
+      return;
+    }
+
     const { session, error } = await this.supabase.signInWithGoogleIdToken(idToken);
+    if (gen !== this.authOpGeneration) {
+      return;
+    }
 
     if (isRevocationError(error)) {
       await this.performRevocationWipe(null, DEFAULT_REVOCATION_MESSAGE);
@@ -258,10 +267,14 @@ export class AuthController {
     }
 
     const cachedProfile = await this.secretStore.getCachedUserProfile();
-    await this.resolveOnlineProfile(session, cachedProfile);
+    if (gen !== this.authOpGeneration) {
+      return;
+    }
+    await this.resolveOnlineProfile(session, cachedProfile, gen);
   }
 
   async signOut(): Promise<void> {
+    const gen = ++this.authOpGeneration;
     const cachedProfile = await this.secretStore.getCachedUserProfile();
     const userId = this.snapshot.profile?.user_id ?? cachedProfile?.user_id ?? null;
 
@@ -282,6 +295,10 @@ export class AuthController {
     }
 
     await this.secretStore.clearAllAuthSecrets();
+
+    if (gen !== this.authOpGeneration) {
+      return;
+    }
 
     this.setSnapshot({
       status: 'unauthenticated',
@@ -314,16 +331,28 @@ export class AuthController {
   }
 
   private async syncSessionAndProfile(options: { forceRefresh: boolean }): Promise<AuthSnapshot> {
+    const gen = this.authOpGeneration;
     const cachedProfile = await this.secretStore.getCachedUserProfile();
+    if (gen !== this.authOpGeneration) {
+      return this.snapshot;
+    }
+
     let sessionResult: { session: MobileAuthSession | null; error: MobileAuthError | null };
 
     try {
       sessionResult = await this.supabase.getSession();
     } catch (err: unknown) {
+      if (gen !== this.authOpGeneration) {
+        return this.snapshot;
+      }
       if (isNetworkError(err)) {
         return this.retainOfflineSessionIfAvailable(cachedProfile, null);
       }
       throw err;
+    }
+
+    if (gen !== this.authOpGeneration) {
+      return this.snapshot;
     }
 
     if (isRevocationError(sessionResult.error)) {
@@ -343,13 +372,23 @@ export class AuthController {
         this.isOnline !== undefined
       ) {
         const online = await this.isOnline().catch(() => false);
+        if (gen !== this.authOpGeneration) {
+          return this.snapshot;
+        }
         if (!online) {
           return this.retainOfflineSessionIfAvailable(cachedProfile, null);
         }
       }
 
+      if (gen !== this.authOpGeneration) {
+        return this.snapshot;
+      }
+
       if (cachedProfile !== null) {
         await this.secretStore.clearCachedUserProfile();
+      }
+      if (gen !== this.authOpGeneration) {
+        return this.snapshot;
       }
       return this.setSnapshot({
         status: 'unauthenticated',
@@ -370,10 +409,17 @@ export class AuthController {
       try {
         refreshResult = await this.supabase.refreshSession();
       } catch (err: unknown) {
+        if (gen !== this.authOpGeneration) {
+          return this.snapshot;
+        }
         if (isNetworkError(err)) {
           return this.retainOfflineSessionIfAvailable(cachedProfile, null);
         }
         throw err;
+      }
+
+      if (gen !== this.authOpGeneration) {
+        return this.snapshot;
       }
 
       if (isRevocationError(refreshResult.error)) {
@@ -394,22 +440,30 @@ export class AuthController {
       }
     }
 
-    return this.resolveOnlineProfile(activeSession, cachedProfile);
+    return this.resolveOnlineProfile(activeSession, cachedProfile, gen);
   }
 
   private async resolveOnlineProfile(
     session: MobileAuthSession,
     cachedProfile: CachedUserProfile | null,
+    expectedGen: number,
   ): Promise<AuthSnapshot> {
     let profileResult: { data: LiveUserProfileRow | null; error: MobileAuthError | null };
 
     try {
       profileResult = await this.supabase.fetchUserProfile(session.userId);
     } catch (err: unknown) {
+      if (expectedGen !== this.authOpGeneration) {
+        return this.snapshot;
+      }
       if (isNetworkError(err)) {
         return this.retainOfflineSessionIfAvailable(cachedProfile, session.accessToken);
       }
       throw err;
+    }
+
+    if (expectedGen !== this.authOpGeneration) {
+      return this.snapshot;
     }
 
     if (isRevocationError(profileResult.error)) {
@@ -451,6 +505,9 @@ export class AuthController {
       liveRow.role === 'member'
     ) {
       await this.storage.clearUserDrafts(liveRow.id);
+      if (expectedGen !== this.authOpGeneration) {
+        return this.snapshot;
+      }
     }
 
     const nextProfile: CachedUserProfile = {
@@ -462,7 +519,15 @@ export class AuthController {
       cached_at_iso: new Date(this.nowMs()).toISOString(),
     };
 
+    if (expectedGen !== this.authOpGeneration) {
+      return this.snapshot;
+    }
+
     await this.secretStore.setCachedUserProfile(nextProfile);
+
+    if (expectedGen !== this.authOpGeneration) {
+      return this.snapshot;
+    }
 
     return this.setSnapshot({
       status: statusForRole(nextProfile.role),
@@ -500,6 +565,8 @@ export class AuthController {
     userId: string | null,
     revocationMessage: string,
   ): Promise<AuthSnapshot> {
+    this.authOpGeneration += 1;
+
     if (userId !== null) {
       try {
         await this.storage.wipeUserData(userId);
