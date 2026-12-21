@@ -97,7 +97,7 @@ VALUES (
   1,
   1,
   '1.0.0',
-  'https://github.com/akkolluru/Building-Management/releases/download/v1.0.0/treasurer-v1.0.0.apk',
+  'https://github.com/akkolluru/Building-Management/releases/download/v1.0.0/apartment-ledger-v1.0.0.apk',
   repeat('0', 64),
   'Initial release configuration'
 )
@@ -285,8 +285,9 @@ The script exits `0` only when all checks pass:
 2. **Configure Apartment Master Data:**
    - In `/admin/config/settings`, set real `opening_cash_paise`, `opening_bank_paise`, `opening_balance_date`, `default_monthly_fee_paise`, and `billing_start_month`.
    - In `/admin/config/flats`, update the 20 resident names and vacancy flags.
-3. **Publish Real APK Release Metadata (`MOB-14`):**
-   - Once the signed Release APK is uploaded to GitHub Releases (`https://github.com/akkolluru/Building-Management/releases/download/.../*.apk`), update `/admin/config/release` with the real `latest_apk_version_code`, `latest_apk_version_name`, `latest_apk_url`, and 64-char lowercase `latest_apk_sha256`.
+3. **Publish Real APK Release Metadata (`MOB-14` & `REL-02`):**
+   - Once the signed Release APK (`apartment-ledger-v1.0.0.apk`) is uploaded to GitHub Releases (`https://github.com/akkolluru/Building-Management/releases/download/v1.0.0/apartment-ledger-v1.0.0.apk`), register the real release metadata following `docs/release/REL-02-github-releases-and-update-loop.md`.
+   - **Important (`versionCode` strict monotonicity):** Because `admin_update_release_config` rejects modifying URL/SHA-256 at the same `latest_apk_version_code`, either replace the initial `versionCode = 1` placeholder row via a one-time SQL `UPDATE public.app_release_config ... WHERE id = 1;` in the Supabase SQL Editor, or publish via `/admin/config/release` with a strictly higher `latest_apk_version_code` (`>= 2`).
    - Re-run `node scripts/release/verify-prod-cutover.mjs --base-url https://<prod-domain>` to confirm `/api/app-version` serves the updated release metadata.
 4. **Vercel Cron Verification:**
    - In **Vercel Dashboard → Project → Cron Jobs**, optionally trigger both `/api/health` and `/api/cron/cleanup-orphans` manually via **Run** and confirm HTTP `200` logs in `bom1`.
