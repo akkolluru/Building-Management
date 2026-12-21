@@ -15,6 +15,8 @@ import { z } from 'zod';
 import { formatYearMonthLabel } from '@/lib/member/maintenance';
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const MIN_OVERVIEW_YEAR = 1970;
+const MAX_OVERVIEW_YEAR = 2100;
 
 const MonthlySummaryCategoryTotalSchema = z.object({
   category_id: UuidSchema,
@@ -127,7 +129,10 @@ export function resolveOverviewMonthParam(
   assertValidYearMonth(currentIstMonth, 'currentIstMonth');
   const candidate = Array.isArray(rawMonth) ? rawMonth[0] : rawMonth;
   if (typeof candidate === 'string' && isValidYearMonth(candidate)) {
-    return candidate;
+    const year = Number.parseInt(candidate.slice(0, 4), 10);
+    if (year >= MIN_OVERVIEW_YEAR && year <= MAX_OVERVIEW_YEAR) {
+      return candidate;
+    }
   }
   return currentIstMonth;
 }

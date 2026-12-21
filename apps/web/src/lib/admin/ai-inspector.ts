@@ -11,6 +11,7 @@ import { formatDeterministicIstDateTime } from '@/lib/format-ist';
 export type { AiInputMode, AiParseLogRow, AiParseStatus };
 
 export const AI_INSPECTOR_PAGE_SIZE = 25;
+export const MAX_AI_INSPECTOR_PAGE = 10_000;
 export const VOICE_NOTES_BUCKET = 'voice-notes' as const;
 export const VOICE_NOTE_SIGNED_URL_TTL_SECONDS = SIGNED_URL_TTL_SECONDS; // 300s (5 minutes)
 
@@ -33,7 +34,7 @@ export const AiInspectorFilterSchema = z.object({
   status: z.enum(AI_PARSE_STATUS_OPTIONS).default('all'),
   input_mode: z.enum(AI_INPUT_MODE_OPTIONS).default('all'),
   search: z.string().trim().max(200).default(''),
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(MAX_AI_INSPECTOR_PAGE).default(1),
 });
 
 export type AiInspectorFilters = z.infer<typeof AiInspectorFilterSchema>;
@@ -110,6 +111,7 @@ export interface VoiceStorageClient {
 interface AiLogsPostgrestError {
   message?: string | undefined;
   code?: string | undefined;
+  status?: number | undefined;
 }
 
 interface AiLogsQueryResult {
@@ -197,13 +199,20 @@ export function parseAiInspectorSearchParams(
   const statusParsed = AiInspectorFilterSchema.shape.status.safeParse(rawStatus);
   const inputModeParsed = AiInspectorFilterSchema.shape.input_mode.safeParse(rawInputMode);
   const searchParsed = AiInspectorFilterSchema.shape.search.safeParse(rawSearch);
-  const pageParsed = AiInspectorFilterSchema.shape.page.safeParse(rawPage);
+
+  let page = 1;
+  if (rawPage && /^\d+$/.test(rawPage)) {
+    const parsedPage = Number.parseInt(rawPage, 10);
+    if (Number.isFinite(parsedPage) && parsedPage >= 1) {
+      page = Math.min(parsedPage, MAX_AI_INSPECTOR_PAGE);
+    }
+  }
 
   return {
     status: statusParsed.success ? statusParsed.data : 'all',
     input_mode: inputModeParsed.success ? inputModeParsed.data : 'all',
     search: searchParsed.success ? searchParsed.data : '',
-    page: pageParsed.success ? pageParsed.data : 1,
+    page,
   };
 }
 
@@ -256,7 +265,10 @@ export async function fetchAiParseLogsPage(
   pageSize = AI_INSPECTOR_PAGE_SIZE,
 ): Promise<AiInspectorPageResult> {
   const safePageSize = Math.max(1, Math.min(100, Math.floor(pageSize)));
-  const safePage = Math.max(1, Math.floor(filters.page));
+  const safePage =
+    Number.isFinite(filters.page) && Number.isInteger(filters.page) && filters.page >= 1
+      ? Math.min(filters.page, MAX_AI_INSPECTOR_PAGE)
+      : 1;
   const from = (safePage - 1) * safePageSize;
   const to = from + safePageSize - 1;
 
@@ -284,6 +296,15 @@ export async function fetchAiParseLogsPage(
     .range(from, to);
 
   if (error) {
+    if (error.code === 'PGRST103' || error.status === 416) {
+      return {
+        rows: [],
+        totalCount: 0,
+        page: safePage,
+        pageSize: safePageSize,
+        hasMore: false,
+      };
+    }
     throw new Error(error.message ?? 'Failed loading AI parse logs.');
   }
 

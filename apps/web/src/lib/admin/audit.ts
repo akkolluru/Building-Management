@@ -10,6 +10,8 @@ import { formatDeterministicIstDateTime } from '@/lib/format-ist';
 export type { AuditAction, AuditEntityType, AuditLogRow };
 
 export const AUDIT_PAGE_SIZE = 25;
+export const MAX_AUDIT_PAGE = 10_000;
+export const MAX_AUDIT_ENTITY_ID_LENGTH = 64;
 
 export const AUDIT_ENTITY_TYPES: readonly AuditEntityType[] = [
   'transaction',
@@ -164,6 +166,7 @@ export interface AuditDiffResult {
 interface AuditPostgrestError {
   message?: string | undefined;
   code?: string | undefined;
+  status?: number | undefined;
 }
 
 interface AuditQueryResult {
@@ -270,14 +273,26 @@ export function parseAuditSearchParams(
 
   const rawEntityId = getFirstParam(searchParams.entity_id);
   if (rawEntityId) {
-    filters.entity_id = rawEntityId;
+    const boundedEntityId = rawEntityId.slice(0, MAX_AUDIT_ENTITY_ID_LENGTH).trim();
+    if (boundedEntityId) {
+      filters.entity_id = boundedEntityId;
+    }
   }
 
   const rawPage = getFirstParam(searchParams.page);
-  const parsedPage = Number.parseInt(rawPage, 10);
-  const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
+  let page = 1;
+  if (/^\d+$/.test(rawPage)) {
+    const parsedPage = Number.parseInt(rawPage, 10);
+    if (Number.isFinite(parsedPage) && parsedPage >= 1) {
+      page = Math.min(parsedPage, MAX_AUDIT_PAGE);
+    }
+  }
 
   return { filters, page };
+}
+
+function isRangeNotSatisfiableError(error: AuditPostgrestError): boolean {
+  return error.code === 'PGRST103' || error.status === 416;
 }
 
 /**
@@ -290,7 +305,7 @@ export async function fetchAuditLogsPage(
   page = 1,
   pageSize = AUDIT_PAGE_SIZE,
 ): Promise<AuditPageResult> {
-  const safePage = Number.isInteger(page) && page >= 1 ? page : 1;
+  const safePage = Number.isInteger(page) && page >= 1 ? Math.min(page, MAX_AUDIT_PAGE) : 1;
   const safePageSize =
     Number.isInteger(pageSize) && pageSize >= 1 ? Math.min(pageSize, 100) : AUDIT_PAGE_SIZE;
   const from = (safePage - 1) * safePageSize;
@@ -311,13 +326,23 @@ export async function fetchAuditLogsPage(
   if (filters.actor_id?.trim()) {
     query = query.eq('actor_id', filters.actor_id.trim());
   }
-  if (filters.entity_id?.trim()) {
-    query = query.eq('entity_id', filters.entity_id.trim());
+  const boundedEntityId = filters.entity_id?.trim().slice(0, MAX_AUDIT_ENTITY_ID_LENGTH).trim();
+  if (boundedEntityId) {
+    query = query.eq('entity_id', boundedEntityId);
   }
 
   const { data, error, count } = await query.range(from, to);
 
   if (error) {
+    if (isRangeNotSatisfiableError(error)) {
+      return {
+        rows: [],
+        hasMore: false,
+        totalCount: 0,
+        page: safePage,
+        pageSize: safePageSize,
+      };
+    }
     throw new Error(`Failed to fetch audit logs: ${error.message ?? 'unknown error'}`);
   }
 

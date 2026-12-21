@@ -806,39 +806,53 @@ function renderSection2IncomeExpenseAndCategories(
   ctx.ensureSpace(catRowH * 2);
   drawCategoryHeader();
 
+  const catFontSize = 8;
+  const catLineH = 10;
+
   sortedCategories.forEach((cat, idx) => {
-    ctx.ensureSpace(catRowH, drawCategoryHeader);
-    const ry = ctx.y - catRowH;
+    const nameLines = ctx.wrapText(cat.name, ctx.fontRegular, catFontSize, catColName - 12);
+    const rowH = Math.max(catRowH, nameLines.length * catLineH + 7);
+
+    ctx.ensureSpace(rowH, drawCategoryHeader);
+    const ry = ctx.y - rowH;
     ctx.page.drawRectangle({
       x: MARGIN_X,
       y: ry,
       width: CONTENT_WIDTH,
-      height: catRowH,
+      height: rowH,
       color: idx % 2 === 1 ? COLORS.zebraBg : COLORS.white,
       borderColor: COLORS.border,
       borderWidth: 0.35,
     });
 
+    const firstLineY = ctx.y - 12;
     const isCredit = cat.kind === 'credit';
-    ctx.drawText(cat.name, MARGIN_X + 6, ry + 5, {
-      font: ctx.fontRegular,
-      size: 8,
-      color: COLORS.inkPrimary,
+    nameLines.forEach((line, lIdx) => {
+      ctx.drawText(line, MARGIN_X + 6, firstLineY - lIdx * catLineH, {
+        font: ctx.fontRegular,
+        size: catFontSize,
+        color: COLORS.inkPrimary,
+      });
     });
-    ctx.drawText(isCredit ? 'Credit' : 'Debit', MARGIN_X + catColName, ry + 5, {
+    ctx.drawText(isCredit ? 'Credit' : 'Debit', MARGIN_X + catColName, firstLineY, {
       font: ctx.fontBold,
-      size: 8,
+      size: catFontSize,
       color: isCredit ? COLORS.positive : COLORS.negative,
       maxWidth: catColKind,
       align: 'center',
     });
-    ctx.drawText(formatPaiseToInr(cat.total_paise), MARGIN_X + catColName + catColKind, ry + 5, {
-      font: ctx.fontBold,
-      size: 8,
-      color: isCredit ? COLORS.positive : COLORS.negative,
-      maxWidth: catColTotal - 6,
-      align: 'right',
-    });
+    ctx.drawText(
+      formatPaiseToInr(cat.total_paise),
+      MARGIN_X + catColName + catColKind,
+      firstLineY,
+      {
+        font: ctx.fontBold,
+        size: catFontSize,
+        color: isCredit ? COLORS.positive : COLORS.negative,
+        maxWidth: catColTotal - 6,
+        align: 'right',
+      },
+    );
 
     ctx.y = ry;
   });
@@ -1023,6 +1037,7 @@ function renderMaintenanceGridTable(ctx: PdfLayoutContext, grid: FlatMaintenance
   const lineHeight = 9.5;
 
   grid.rows.forEach((row, idx) => {
+    const flatLines = ctx.wrapText(row.flat_number, ctx.fontBold, fontSize, cols.flat - 8);
     const residentLines = ctx.wrapText(
       row.resident_name_snapshot,
       ctx.fontRegular,
@@ -1031,7 +1046,7 @@ function renderMaintenanceGridTable(ctx: PdfLayoutContext, grid: FlatMaintenance
     );
     const statusLabel = row.is_vacant ? `${row.status} (Vacant)` : row.status;
     const statusLines = ctx.wrapText(statusLabel, ctx.fontBold, fontSize, cols.status - 6);
-    const lineCount = Math.max(residentLines.length, statusLines.length, 1);
+    const lineCount = Math.max(flatLines.length, residentLines.length, statusLines.length, 1);
     const rowH = Math.max(16, lineCount * lineHeight + 6);
 
     ctx.ensureSpace(rowH, drawGridHeader);
@@ -1050,10 +1065,12 @@ function renderMaintenanceGridTable(ctx: PdfLayoutContext, grid: FlatMaintenance
     const firstLineY = ctx.y - 10.5;
     let x = MARGIN_X;
 
-    ctx.drawText(row.flat_number, x + 4, firstLineY, {
-      font: ctx.fontBold,
-      size: fontSize,
-      color: COLORS.inkPrimary,
+    flatLines.forEach((line, lIdx) => {
+      ctx.drawText(line, x + 4, firstLineY - lIdx * lineHeight, {
+        font: ctx.fontBold,
+        size: fontSize,
+        color: COLORS.inkPrimary,
+      });
     });
     x += cols.flat;
 
