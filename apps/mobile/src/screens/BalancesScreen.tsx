@@ -103,7 +103,7 @@ export function BalancesScreen({ repository, profile, onSignOut, testID }: Balan
           label="Sign Out"
           variant="secondary"
           onPress={() => {
-            void onSignOut().catch(() => undefined);
+            void Promise.resolve(onSignOut()).catch(() => undefined);
           }}
           accessibilityLabel="Sign out of account"
           testID="balances-sign-out-button"
