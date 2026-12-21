@@ -1,7 +1,17 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { describe, expect, it } from 'vitest';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
+import { afterEach, describe, expect, it } from 'vitest';
 
+const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(TEST_DIR, '../../..');
 
 interface ReleaseSigningPluginModule {
   applyReleaseSigningToAppBuildGradle: (contents: string) => string;
@@ -45,11 +55,21 @@ interface ApkAuditReport {
 }
 
 interface AuditApkModule {
+  MAX_ENTRY_UNCOMPRESSED_BYTES: number;
+  MAX_TOTAL_UNCOMPRESSED_BYTES: number;
   parseAapt2ManifestOutput: (xmlTreeOutput: string) => ParsedAapt2Manifest;
   scanBufferForForbiddenSecrets: (
     input: Buffer | string,
     entryName?: string,
     extraForbiddenValues?: string[],
+  ) => SecretFinding[];
+  scanApkZipEntries: (
+    apkPath: string,
+    extraForbiddenValues?: string[],
+    options?: {
+      maxEntryUncompressedBytes?: number;
+      maxTotalUncompressedBytes?: number;
+    },
   ) => SecretFinding[];
   evaluateApkAudit: (input: {
     manifest: ParsedAapt2Manifest;
@@ -66,9 +86,91 @@ const releasePlugin =
   require('../plugins/withReleaseSigningAndProguard.cjs') as ReleaseSigningPluginModule;
 
 const auditModulePath = '../scripts/audit-apk.mjs';
-const { evaluateApkAudit, parseAapt2ManifestOutput, scanBufferForForbiddenSecrets } = (await import(
-  auditModulePath
-)) as AuditApkModule;
+const {
+  MAX_ENTRY_UNCOMPRESSED_BYTES,
+  MAX_TOTAL_UNCOMPRESSED_BYTES,
+  evaluateApkAudit,
+  parseAapt2ManifestOutput,
+  scanApkZipEntries,
+  scanBufferForForbiddenSecrets,
+} = (await import(auditModulePath)) as AuditApkModule;
+
+const tempDirs: string[] = [];
+
+function createTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mob14-release-test-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+interface ZipEntrySpec {
+  name: string;
+  data: Buffer;
+  compress?: boolean;
+  overrideUncompressedSize?: number;
+}
+
+function buildZipArchive(entries: ZipEntrySpec[]): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8');
+    const useDeflate = entry.compress !== false;
+    const payload = useDeflate ? zlib.deflateRawSync(entry.data) : entry.data;
+    const method = useDeflate ? 8 : 0;
+    const uncompressedSize = entry.overrideUncompressedSize ?? entry.data.length;
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0, 6);
+    localHeader.writeUInt16LE(method, 8);
+    localHeader.writeUInt32LE(0, 14);
+    localHeader.writeUInt32LE(payload.length, 18);
+    localHeader.writeUInt32LE(uncompressedSize, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0, 8);
+    centralHeader.writeUInt16LE(method, 10);
+    centralHeader.writeUInt32LE(0, 16);
+    centralHeader.writeUInt32LE(payload.length, 20);
+    centralHeader.writeUInt32LE(uncompressedSize, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    localParts.push(localHeader, nameBuf, payload);
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + payload.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
 
 const SAMPLE_APP_BUILD_GRADLE = `
 android {
@@ -288,5 +390,157 @@ E: manifest
     });
     expect(report.passed).toBe(false);
     expect(report.checks.apkSignature.passed).toBe(false);
+  });
+
+  it('scopes allowBackup and usesCleartextTraffic strictly under E: application', () => {
+    const xmlWithNestedAndSiblingFlags = `
+N: android=http://schemas.android.com/apk/res/android
+  E: manifest (line=2)
+    E: application (line=10)
+      A: android:allowBackup(0x01010280)=(type 0x12)0x0
+      A: android:usesCleartextTraffic(0x010104ec)=(type 0x12)0x0
+      E: activity (line=12)
+        A: android:name=".MainActivity"
+        A: android:allowBackup="true"
+      E: meta-data (line=15)
+        A: android:usesCleartextTraffic="true"
+    E: queries (line=20)
+      A: android:allowBackup="true"
+      A: android:usesCleartextTraffic="true"
+`;
+    const manifest = parseAapt2ManifestOutput(xmlWithNestedAndSiblingFlags);
+    expect(manifest.allowBackup).toBe(false);
+    expect(manifest.usesCleartextTraffic).toBe(false);
+
+    const xmlMissingAppFlags = `
+E: manifest
+  E: application
+    E: activity
+      A: android:allowBackup="false"
+      A: android:usesCleartextTraffic="false"
+`;
+    const missingManifest = parseAapt2ManifestOutput(xmlMissingAppFlags);
+    expect(missingManifest.allowBackup).toBeNull();
+    expect(missingManifest.usesCleartextTraffic).toBeNull();
+  });
+
+  it('detects sb_secret_ Supabase secret key markers in scanBufferForForbiddenSecrets', () => {
+    const findings = scanBufferForForbiddenSecrets(
+      'const secret = "sb_secret_prod_abc123xyz987";',
+      'classes.dex',
+    );
+    expect(findings.some((f) => f.reason.includes('sb_secret_'))).toBe(true);
+  });
+
+  it('scans classes*.dex, resources.arsc, and lib/**/*.so entries inside APK archives', () => {
+    const dir = createTempDir();
+    const apkPath = path.join(dir, 'leaked-native.apk');
+    const zipBytes = buildZipArchive([
+      {
+        name: 'classes.dex',
+        data: Buffer.from('dex\n035\0safe-marker'),
+      },
+      {
+        name: 'classes2.dex',
+        data: Buffer.from('dex\n035\0sb_secret_leaked_in_dex2'),
+      },
+      {
+        name: 'resources.arsc',
+        data: Buffer.from('\x02\x00\x0c\x00SUPABASE_SERVICE_ROLE_KEY'),
+      },
+      {
+        name: 'lib/arm64-v8a/libnative.so',
+        data: Buffer.from('\x7fELF...{"role":"service_role"}'),
+      },
+    ]);
+    fs.writeFileSync(apkPath, zipBytes);
+
+    const findings = scanApkZipEntries(apkPath);
+    expect(findings.map((f) => f.entry)).toEqual([
+      'classes2.dex',
+      'resources.arsc',
+      'lib/arm64-v8a/libnative.so',
+    ]);
+  });
+
+  it('enforces maxOutputLength per entry and total decompressed bytes cap against zip bombs', () => {
+    const dir = createTempDir();
+    expect(MAX_ENTRY_UNCOMPRESSED_BYTES).toBe(64 * 1024 * 1024);
+    expect(MAX_TOTAL_UNCOMPRESSED_BYTES).toBeGreaterThanOrEqual(MAX_ENTRY_UNCOMPRESSED_BYTES);
+
+    // Oversized compressed payload with spoofed small header size so inflateRawSync maxOutputLength triggers
+    const bombApkPath = path.join(dir, 'entry-bomb.apk');
+    const oversizedPayload = Buffer.alloc(MAX_ENTRY_UNCOMPRESSED_BYTES + 1024);
+    fs.writeFileSync(
+      bombApkPath,
+      buildZipArchive([
+        {
+          name: 'classes.dex',
+          data: oversizedPayload,
+          compress: true,
+          overrideUncompressedSize: 128,
+        },
+      ]),
+    );
+    expect(() => scanApkZipEntries(bombApkPath)).toThrow(/maxOutputLength/i);
+
+    // Multiple entries exceeding total uncompressed cap
+    const totalBombApkPath = path.join(dir, 'total-bomb.apk');
+    const chunk = Buffer.alloc(1024 * 1024, 0x41);
+    fs.writeFileSync(
+      totalBombApkPath,
+      buildZipArchive([
+        { name: 'classes.dex', data: chunk, compress: true },
+        { name: 'classes2.dex', data: chunk, compress: true },
+      ]),
+    );
+    expect(() =>
+      scanApkZipEntries(totalBombApkPath, [], {
+        maxEntryUncompressedBytes: 2 * 1024 * 1024,
+        maxTotalUncompressedBytes: 1500 * 1024,
+      }),
+    ).toThrow(/total/i);
+  });
+});
+
+describe('release shell script hardening', () => {
+  it('device-preflight.sh rejects invalid --package names before running adb', async () => {
+    const scriptPath = path.join(REPO_ROOT, 'scripts/release/device-preflight.sh');
+    await expect(
+      execFileAsync('bash', [scriptPath, '--package', 'com.evil;id']),
+    ).rejects.toMatchObject({
+      code: 1,
+    });
+    await expect(
+      execFileAsync('bash', [scriptPath, '--package', 'singlelabel']),
+    ).rejects.toMatchObject({
+      code: 1,
+    });
+  });
+
+  it('build-release-apk.sh detects SUPABASE_SERVICE_ROLE_KEY substring leak after whitespace trimming', async () => {
+    const dir = createTempDir();
+    const dummyKeystore = path.join(dir, 'release.jks');
+    fs.writeFileSync(dummyKeystore, 'dummy-keystore');
+    const scriptPath = path.join(REPO_ROOT, 'apps/mobile/scripts/build-release-apk.sh');
+
+    await expect(
+      execFileAsync('bash', [scriptPath], {
+        env: {
+          ...process.env,
+          EXPO_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: '  prefix-secret_role_value_123456-suffix  ',
+          EXPO_PUBLIC_API_BASE_URL: 'https://ledger.example.com',
+          EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: 'client-id',
+          ANDROID_KEYSTORE_PATH: dummyKeystore,
+          ANDROID_KEYSTORE_PASSWORD: 'pass',
+          ANDROID_KEY_ALIAS: 'alias',
+          ANDROID_KEY_PASSWORD: 'pass',
+          SUPABASE_SERVICE_ROLE_KEY: '  secret_role_value_123456  ',
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+    });
   });
 });

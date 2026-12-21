@@ -47,6 +47,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+PACKAGE_NAME_RE='^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$'
+if [[ ! "${PACKAGE_NAME}" =~ ${PACKAGE_NAME_RE} ]]; then
+  die "Invalid --package name '${PACKAGE_NAME}': must match ${PACKAGE_NAME_RE}"
+fi
+
 resolve_adb() {
   if command -v adb >/dev/null 2>&1; then
     command -v adb

@@ -39,11 +39,20 @@ if [[ ! -f "${ANDROID_KEYSTORE_PATH}" || ! -r "${ANDROID_KEYSTORE_PATH}" ]]; the
   exit 1
 fi
 
-# Security guard: abort if SUPABASE_SERVICE_ROLE_KEY is set and matches any EXPO_PUBLIC_* variable
-if [[ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ]]; then
+trim_whitespace() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "${value}"
+}
+
+# Security guard: abort if SUPABASE_SERVICE_ROLE_KEY is set and matches or is contained in any EXPO_PUBLIC_* variable
+TRIMMED_SERVICE_ROLE_KEY="$(trim_whitespace "${SUPABASE_SERVICE_ROLE_KEY:-}")"
+if [[ -n "${TRIMMED_SERVICE_ROLE_KEY}" ]]; then
   while IFS= read -r env_var; do
-    if [[ "${!env_var:-}" == "${SUPABASE_SERVICE_ROLE_KEY}" ]]; then
-      echo "ERROR: Security violation — ${env_var} matches SUPABASE_SERVICE_ROLE_KEY. Aborting build." >&2
+    trimmed_public_val="$(trim_whitespace "${!env_var:-}")"
+    if [[ -n "${trimmed_public_val}" && "${trimmed_public_val}" == *"${TRIMMED_SERVICE_ROLE_KEY}"* ]]; then
+      echo "ERROR: Security violation — ${env_var} contains SUPABASE_SERVICE_ROLE_KEY. Aborting build." >&2
       exit 1
     fi
   done < <(compgen -e | grep '^EXPO_PUBLIC_' || true)

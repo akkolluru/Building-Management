@@ -12,6 +12,8 @@ import zlib from 'node:zlib';
 const FORBIDDEN_PERMISSION = 'android.permission.REQUEST_INSTALL_PACKAGES';
 const JWT_PATTERN = /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
 const SERVICE_ROLE_JSON_PATTERN = /["']role["']\s*:\s*["']service_role["']/i;
+export const MAX_ENTRY_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
+export const MAX_TOTAL_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
 
 /**
  * Parses a boolean attribute value from `aapt2 dump xmltree` output.
@@ -60,38 +62,47 @@ export function parseAapt2ManifestOutput(xmlTreeOutput) {
   const permissionsSet = new Set();
 
   const lines = xmlTreeOutput.split(/\r?\n/);
-  let inUsesPermission = false;
-  let usesPermissionIndent = -1;
+  /** @type {Array<{ tag: string; indent: number }>} */
+  const elementStack = [];
 
   for (const line of lines) {
     const indent = line.length - line.trimStart().length;
     const trimmed = line.trim();
 
-    if (trimmed.startsWith('E: ')) {
-      if (/^E:\s+uses-permission\b/.test(trimmed)) {
-        inUsesPermission = true;
-        usesPermissionIndent = indent;
-      } else if (indent <= usesPermissionIndent) {
-        inUsesPermission = false;
-        usesPermissionIndent = -1;
+    if (trimmed.startsWith('E:')) {
+      while (elementStack.length > 0 && elementStack[elementStack.length - 1].indent >= indent) {
+        elementStack.pop();
+      }
+      const tagMatch = trimmed.match(/^E:\s+([^\s(]+)/);
+      elementStack.push({
+        tag: tagMatch && tagMatch[1] ? tagMatch[1] : '',
+        indent,
+      });
+    } else if (trimmed.startsWith('A:')) {
+      while (elementStack.length > 0 && elementStack[elementStack.length - 1].indent >= indent) {
+        elementStack.pop();
       }
     }
 
-    const allowBackupMatch = trimmed.match(
-      /(?:^|[:\s])allowBackup(?:\([^)]*\))?=(?:\(type\s+0x[0-9a-f]+\))?([^\s(]+)/i,
-    );
-    if (allowBackupMatch && allowBackupMatch[1]) {
-      allowBackup = parseAaptBoolean(allowBackupMatch[1]);
+    const currentTag = elementStack.length > 0 ? elementStack[elementStack.length - 1].tag : '';
+
+    if (currentTag === 'application') {
+      const allowBackupMatch = trimmed.match(
+        /(?:^|[:\s])allowBackup(?:\([^)]*\))?=(?:\(type\s+0x[0-9a-f]+\))?([^\s(]+)/i,
+      );
+      if (allowBackupMatch && allowBackupMatch[1]) {
+        allowBackup = parseAaptBoolean(allowBackupMatch[1]);
+      }
+
+      const cleartextMatch = trimmed.match(
+        /(?:^|[:\s])usesCleartextTraffic(?:\([^)]*\))?=(?:\(type\s+0x[0-9a-f]+\))?([^\s(]+)/i,
+      );
+      if (cleartextMatch && cleartextMatch[1]) {
+        usesCleartextTraffic = parseAaptBoolean(cleartextMatch[1]);
+      }
     }
 
-    const cleartextMatch = trimmed.match(
-      /(?:^|[:\s])usesCleartextTraffic(?:\([^)]*\))?=(?:\(type\s+0x[0-9a-f]+\))?([^\s(]+)/i,
-    );
-    if (cleartextMatch && cleartextMatch[1]) {
-      usesCleartextTraffic = parseAaptBoolean(cleartextMatch[1]);
-    }
-
-    if (inUsesPermission) {
+    if (currentTag === 'uses-permission') {
       const permMatch = trimmed.match(/(?:^|[:\s])name(?:\([^)]*\))?="([^"]+)"/i);
       if (permMatch && permMatch[1]) {
         permissionsSet.add(permMatch[1]);
@@ -148,6 +159,13 @@ export function scanBufferForForbiddenSecrets(
     findings.push({
       entry: entryName,
       reason: 'Found literal SUPABASE_SERVICE_ROLE_KEY reference',
+    });
+  }
+
+  if (text.includes('sb_secret_')) {
+    findings.push({
+      entry: entryName,
+      reason: 'Found Supabase sb_secret_ secret key marker',
     });
   }
 
@@ -366,14 +384,25 @@ export function resolveAndroidBuildTool(toolName, env = process.env) {
 }
 
 /**
- * Extracts and scans relevant entries (assets, JS bundles, res, manifest/properties)
- * from an APK (ZIP archive) without requiring external `unzip` binaries.
+ * Extracts and scans relevant entries (assets, JS bundles, res, manifest/properties,
+ * dex bytecode, compiled resources, and native libraries) from an APK (ZIP archive)
+ * without requiring external `unzip` binaries, enforcing per-entry and total decompression caps.
  *
  * @param {string} apkPath
  * @param {string[]} [extraForbiddenValues=[]]
+ * @param {{ maxEntryUncompressedBytes?: number; maxTotalUncompressedBytes?: number }} [options={}]
  * @returns {Array<{ entry: string; reason: string }>}
  */
-function scanApkZipEntries(apkPath, extraForbiddenValues = []) {
+export function scanApkZipEntries(apkPath, extraForbiddenValues = [], options = {}) {
+  const maxEntryUncompressedBytes =
+    typeof options.maxEntryUncompressedBytes === 'number' && options.maxEntryUncompressedBytes > 0
+      ? options.maxEntryUncompressedBytes
+      : MAX_ENTRY_UNCOMPRESSED_BYTES;
+  const maxTotalUncompressedBytes =
+    typeof options.maxTotalUncompressedBytes === 'number' && options.maxTotalUncompressedBytes > 0
+      ? options.maxTotalUncompressedBytes
+      : MAX_TOTAL_UNCOMPRESSED_BYTES;
+
   const buf = fs.readFileSync(apkPath);
   const findings = [];
 
@@ -394,6 +423,7 @@ function scanApkZipEntries(apkPath, extraForbiddenValues = []) {
   const totalEntries = buf.readUInt16LE(eocdOffset + 10);
   const centralDirOffset = buf.readUInt32LE(eocdOffset + 16);
 
+  let totalUncompressedBytes = 0;
   let offset = centralDirOffset;
   for (let i = 0; i < totalEntries; i += 1) {
     if (offset + 46 > buf.length || buf.readUInt32LE(offset) !== 0x02014b50) {
@@ -402,6 +432,7 @@ function scanApkZipEntries(apkPath, extraForbiddenValues = []) {
 
     const compressionMethod = buf.readUInt16LE(offset + 10);
     const compressedSize = buf.readUInt32LE(offset + 20);
+    const uncompressedSize = buf.readUInt32LE(offset + 24);
     const fileNameLen = buf.readUInt16LE(offset + 28);
     const extraLen = buf.readUInt16LE(offset + 30);
     const commentLen = buf.readUInt16LE(offset + 32);
@@ -410,6 +441,11 @@ function scanApkZipEntries(apkPath, extraForbiddenValues = []) {
     const entryName = buf.subarray(offset + 46, offset + 46 + fileNameLen).toString('utf8');
     offset += 46 + fileNameLen + extraLen + commentLen;
 
+    const isDex =
+      entryName.startsWith('classes') && entryName.endsWith('.dex') && !entryName.includes('/');
+    const isResourcesArsc = entryName === 'resources.arsc';
+    const isNativeLib = entryName.startsWith('lib/') && entryName.endsWith('.so');
+
     const shouldScan =
       entryName.startsWith('assets/') ||
       entryName.startsWith('res/') ||
@@ -417,10 +453,25 @@ function scanApkZipEntries(apkPath, extraForbiddenValues = []) {
       entryName.endsWith('.js') ||
       entryName.endsWith('.json') ||
       entryName.endsWith('.properties') ||
-      entryName.endsWith('.xml');
+      entryName.endsWith('.xml') ||
+      isDex ||
+      isResourcesArsc ||
+      isNativeLib;
 
     if (!shouldScan || compressedSize === 0) {
       continue;
+    }
+
+    if (uncompressedSize > maxEntryUncompressedBytes) {
+      throw new Error(
+        `APK entry "${entryName}" declared uncompressed size (${uncompressedSize} bytes) exceeds limit (${maxEntryUncompressedBytes} bytes).`,
+      );
+    }
+
+    if (totalUncompressedBytes + uncompressedSize > maxTotalUncompressedBytes) {
+      throw new Error(
+        `APK total declared uncompressed size exceeds limit (${maxTotalUncompressedBytes} bytes).`,
+      );
     }
 
     if (localHeaderOffset + 30 > buf.length || buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
@@ -441,12 +492,36 @@ function scanApkZipEntries(apkPath, extraForbiddenValues = []) {
       content = rawSlice;
     } else if (compressionMethod === 8) {
       try {
-        content = zlib.inflateRawSync(rawSlice);
-      } catch {
+        content = zlib.inflateRawSync(rawSlice, { maxOutputLength: maxEntryUncompressedBytes });
+      } catch (err) {
+        if (
+          err &&
+          typeof err === 'object' &&
+          'code' in err &&
+          err.code === 'ERR_BUFFER_TOO_LARGE'
+        ) {
+          throw new Error(
+            `APK entry "${entryName}" exceeded maxOutputLength (${maxEntryUncompressedBytes} bytes) during decompression.`,
+            { cause: err },
+          );
+        }
         continue;
       }
     } else {
       continue;
+    }
+
+    if (content.length > maxEntryUncompressedBytes) {
+      throw new Error(
+        `APK entry "${entryName}" decompressed size (${content.length} bytes) exceeds limit (${maxEntryUncompressedBytes} bytes).`,
+      );
+    }
+
+    totalUncompressedBytes += content.length;
+    if (totalUncompressedBytes > maxTotalUncompressedBytes) {
+      throw new Error(
+        `APK total decompressed size (${totalUncompressedBytes} bytes) exceeded limit (${maxTotalUncompressedBytes} bytes).`,
+      );
     }
 
     const entryFindings = scanBufferForForbiddenSecrets(content, entryName, extraForbiddenValues);

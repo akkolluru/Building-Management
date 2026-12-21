@@ -18,6 +18,7 @@ const SHA256_HEX_ANY_CASE_REGEX = /^[0-9a-fA-F]{64}$/;
 const SEMVER_REGEX =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const REPO_SLUG_REGEX = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const APK_FILENAME_REGEX = /^[A-Za-z0-9._-]+\.apk$/;
 const FORBIDDEN_URL_TOKENS = ['..', '@', '?', '#', '\\'];
 
 /**
@@ -74,7 +75,7 @@ function normalizeAndValidateRepo(repo) {
 }
 
 /**
- * Validates an APK filename (basename only, ending with `.apk`).
+ * Validates an APK filename (basename only, matching `/^[A-Za-z0-9._-]+\.apk$/` without trimming).
  * @param {string} apkFilename
  * @returns {string}
  */
@@ -82,19 +83,12 @@ function normalizeAndValidateApkFilename(apkFilename) {
   if (typeof apkFilename !== 'string') {
     throw new Error('apkFilename must be a non-empty string.');
   }
-  const trimmed = apkFilename.trim();
-  if (
-    trimmed.length <= '.apk'.length ||
-    !trimmed.endsWith('.apk') ||
-    trimmed.includes('/') ||
-    trimmed.includes('\\') ||
-    hasForbiddenUrlTokens(trimmed)
-  ) {
+  if (!APK_FILENAME_REGEX.test(apkFilename) || hasForbiddenUrlTokens(apkFilename)) {
     throw new Error(
-      `Invalid APK filename "${apkFilename}": must be a safe basename ending in .apk.`,
+      `Invalid APK filename "${apkFilename}": must match /^[A-Za-z0-9._-]+\\.apk$/ without traversal tokens or whitespace.`,
     );
   }
-  return trimmed;
+  return apkFilename;
 }
 
 /**
@@ -336,8 +330,7 @@ export async function verifyLiveAppVersionMatches({ baseUrl, expectedMetadata, f
     throw new Error('No fetch implementation available.');
   }
 
-  const normalizedBaseUrl = baseUrl.trim().replace(/\/+$/, '');
-  const endpoint = `${normalizedBaseUrl}/api/app-version`;
+  const endpoint = new URL('/api/app-version', parsedBaseUrl).toString();
 
   /** @type {Response} */
   let response;
