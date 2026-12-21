@@ -76,6 +76,9 @@ export interface TreasurerRecordFlowScreenProps {
   initialManualValues?: TransactionEditorInitialValues | undefined;
   receiptStoragePath?: string | null | undefined;
   localReceiptUri?: string | null | undefined;
+  onUploadLocalReceipt?:
+    ((localReceiptUri: string, entryClientRequestId: string) => Promise<string>) | undefined;
+  onClearDraftReceipt?: (() => void) | undefined;
   onSubmitOnline: (
     payload: TransactionEditorSubmitPayload,
   ) => Promise<CreateTransactionReplayResultDto>;
@@ -169,6 +172,8 @@ export function TreasurerRecordFlowScreen({
   initialManualValues,
   receiptStoragePath = null,
   localReceiptUri = null,
+  onUploadLocalReceipt,
+  onClearDraftReceipt,
   onSubmitOnline,
   onTransactionSaved,
   renderReceiptSection,
@@ -191,11 +196,21 @@ export function TreasurerRecordFlowScreen({
   const mountedRef = useRef(true);
   const activeParseSeqRef = useRef(0);
   const inFlightDraftIdsRef = useRef<Set<string>>(new Set());
+  const modeRef = useRef<TreasurerRecordViewMode>(initialMode);
+  modeRef.current = mode;
 
-  const switchMode = useCallback((nextMode: TreasurerRecordViewMode) => {
-    activeParseSeqRef.current += 1;
-    setMode(nextMode);
-  }, []);
+  const switchMode = useCallback(
+    (nextMode: TreasurerRecordViewMode) => {
+      activeParseSeqRef.current += 1;
+      const prevMode = modeRef.current;
+      modeRef.current = nextMode;
+      setMode(nextMode);
+      if ((prevMode === 'manual' || prevMode === 'preview') && nextMode !== prevMode) {
+        onClearDraftReceipt?.();
+      }
+    },
+    [onClearDraftReceipt],
+  );
 
   useEffect(() => {
     activeParseSeqRef.current += 1;
@@ -569,6 +584,7 @@ export function TreasurerRecordFlowScreen({
           }
           renderReceiptSection={renderReceiptSection}
           receiptStoragePath={receiptStoragePath}
+          uploadLocalReceipt={onUploadLocalReceipt}
           onTransactionSaved={handlePreviewTransactionSaved}
           onDraftDiscarded={() => {
             setActivePreviewDraftId(null);

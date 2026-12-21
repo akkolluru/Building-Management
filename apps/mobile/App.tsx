@@ -345,11 +345,17 @@ function AuthenticatedShell({ config, services, role, isOnline }: AuthenticatedS
 
   const effectiveTab = resolveActiveTabForRole(activeTab, role);
 
+  const handleClearDraftReceipt = useCallback(() => {
+    setDraftReceipt(null);
+    setReceiptPickerError(null);
+  }, []);
+
   useEffect(() => {
     if (activeTab !== effectiveTab) {
       setActiveTab(effectiveTab);
+      handleClearDraftReceipt();
     }
-  }, [activeTab, effectiveTab]);
+  }, [activeTab, effectiveTab, handleClearDraftReceipt]);
 
   // Recover pending camera result if Android OEM killed the Expo activity mid-capture
   useEffect(() => {
@@ -566,6 +572,21 @@ function AuthenticatedShell({ config, services, role, isOnline }: AuthenticatedS
     [draftReceipt, profile, services.receiptStorage, services.transactionRepository],
   );
 
+  const handleUploadLocalReceipt = useCallback(
+    async (localReceiptUri: string): Promise<string> => {
+      if (profile === null) {
+        throw new Error('User profile is unavailable.');
+      }
+      const uploaded = await uploadReceiptPhoto({
+        storage: services.receiptStorage,
+        userId: profile.user_id,
+        localFileUri: localReceiptUri,
+      });
+      return uploaded.storagePath;
+    },
+    [profile, services.receiptStorage],
+  );
+
   const handleTransactionSaved = useCallback((event: SavedTransactionEvent) => {
     setDraftReceipt(null);
     setReceiptPickerError(null);
@@ -710,6 +731,8 @@ function AuthenticatedShell({ config, services, role, isOnline }: AuthenticatedS
             initialManualValues={prefillValues}
             receiptStoragePath={draftReceipt?.uploadedStoragePath ?? null}
             localReceiptUri={draftReceipt?.uri ?? null}
+            onUploadLocalReceipt={draftReceipt === null ? handleUploadLocalReceipt : undefined}
+            onClearDraftReceipt={handleClearDraftReceipt}
             onSubmitOnline={handleSubmitOnlineWithReceipt}
             onTransactionSaved={handleTransactionSaved}
             renderReceiptSection={({ disabled }) => (
@@ -766,10 +789,14 @@ function AuthenticatedShell({ config, services, role, isOnline }: AuthenticatedS
         role={role}
         activeTab={effectiveTab}
         onSelectTab={(tab) => {
+          if (tab !== effectiveTab) {
+            handleClearDraftReceipt();
+          }
           if (tab === 'record' && recordInitialMode !== 'home') {
             setRecordInitialMode('home');
             setPrefillValues(undefined);
             setRecordFormKey((prev) => prev + 1);
+            handleClearDraftReceipt();
           }
           setActiveTab(tab);
         }}

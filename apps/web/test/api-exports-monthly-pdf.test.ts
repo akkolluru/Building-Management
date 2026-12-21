@@ -521,6 +521,7 @@ describe('GET /api/exports/monthly-pdf', () => {
     expect(res.headers.get('cache-control')).toBe('no-store, private');
     expect(res.headers.get('pragma')).toBe('no-cache');
     expect(res.headers.get('vary')).toBe('Authorization, Cookie');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
 
     const bytes = new Uint8Array(await res.arrayBuffer());
     expect(Array.from(bytes)).toEqual([0x25, 0x50, 0x44, 0x46]);

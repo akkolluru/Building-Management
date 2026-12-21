@@ -814,6 +814,133 @@ describe('Iteration 3 hardening regressions', () => {
     }
   });
 
+  it('confirmDraftEntry uploads offline local_receipt_uri when uploaded_receipt_path is null instead of dropping it', async () => {
+    const uploadedPath = `${USER_ID}/cccccccc-cccc-4ccc-8ccc-cccccccccccc.jpg`;
+    const localUri = 'file:///docs/offline-manual-receipt.jpg';
+
+    const draft: PendingDraftRecord = {
+      id: 'draft-offline-manual-1',
+      user_id: USER_ID,
+      client_request_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      input_mode: 'text',
+      raw_text_input: null,
+      local_audio_uri: null,
+      audio_storage_path: null,
+      reference_date_ist: '2026-12-21',
+      ai_parse_log_id: null,
+      transcript: null,
+      parse_warnings: [],
+      status: 'parsed_ready',
+      error_message: null,
+      created_at_iso: '2026-12-21T10:00:00.000Z',
+      updated_at_iso: '2026-12-21T10:00:00.000Z',
+    };
+
+    let storedEntry: StoredPendingDraftEntry = {
+      id: 'entry-offline-1',
+      draft_id: draft.id,
+      user_id: USER_ID,
+      entry_index: 0,
+      client_request_id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      parsed_entry: {
+        entry_index: 0,
+        type: 'debit',
+        transfer_direction: null,
+        payment_mode: 'cash',
+        amount_inr: '750.00',
+        category_slug: 'repairs',
+        description: 'Offline plumbing bill',
+        transaction_date: '2026-12-21',
+        flat_number: null,
+        maintenance_months: [],
+        confidence: 1,
+        ambiguity_notes: null,
+      },
+      edited_payload: null,
+      local_receipt_uri: localUri,
+      uploaded_receipt_path: null,
+      status: 'pending',
+      transaction_id: null,
+      error_message: null,
+      created_at_iso: '2026-12-21T10:00:00.000Z',
+      updated_at_iso: '2026-12-21T10:00:00.000Z',
+    };
+
+    const submitPayload: TransactionEditorSubmitPayload = {
+      clientRequestId: storedEntry.client_request_id,
+      fields: {
+        type: 'debit',
+        transfer_direction: null,
+        payment_mode: 'cash',
+        amount_paise: 75_000,
+        category_id: 'cat-repairs',
+        description: 'Offline plumbing bill',
+        transaction_date: '2026-12-21',
+        receipt_storage_path: null,
+      },
+      allocations: [],
+      categorySlug: 'repairs',
+      flatId: null,
+      flatNumber: null,
+      selectedMonths: [],
+      guardrailsConfirmed: { highAmount: false, nearDuplicate: false },
+    };
+
+    const uploadLocalReceipt = vi.fn(async () => uploadedPath);
+    const createTransaction = vi.fn(async (): Promise<CreateTransactionReplayResultDto> => ({
+      id: 'tx-offline-1',
+      version: 1,
+      is_duplicate: false,
+      is_deleted: false,
+    }));
+
+    const draftsRepo = {
+      getDraftById: vi.fn(async () => draft),
+      updateDraftStatus: vi.fn(async () => true),
+      deleteDraft: vi.fn(async () => true),
+      listEntriesByDraft: vi.fn(async () => [storedEntry]),
+      upsertDraftEntries: vi.fn(async (_u, _d, entries) => {
+        const updated = entries[0];
+        if (updated) {
+          storedEntry = {
+            ...storedEntry,
+            status: updated.status,
+            edited_payload: updated.edited_payload ?? null,
+            uploaded_receipt_path: updated.uploaded_receipt_path ?? null,
+            transaction_id: updated.transaction_id ?? null,
+            error_message: updated.error_message ?? null,
+            updated_at_iso: updated.updated_at_iso ?? storedEntry.updated_at_iso,
+          };
+        }
+        return [storedEntry];
+      }),
+      updateEntryStatus: vi.fn(async () => true),
+    };
+
+    await confirmDraftEntry({
+      draft,
+      entry: storedEntry,
+      submitPayload,
+      transactionRepo: { createTransaction },
+      draftsRepo,
+      fileSystemPort: new InMemoryFileSystemPort(),
+      receiptStoragePath: null,
+      uploadLocalReceipt,
+    });
+
+    expect(uploadLocalReceipt).toHaveBeenCalledTimes(1);
+    expect(uploadLocalReceipt).toHaveBeenCalledWith(localUri, storedEntry.client_request_id);
+    expect(createTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fields: expect.objectContaining({
+          receipt_storage_path: uploadedPath,
+        }),
+      }),
+    );
+    expect(storedEntry.uploaded_receipt_path).toBe(uploadedPath);
+    expect(storedEntry.status).toBe('confirmed');
+  });
+
   it('receipt-upload rejects 0-byte, oversized, non-JPEG buffers, and traversal storage paths', async () => {
     // 0-byte buffer
     expect(() => validateReceiptUploadBuffer(new ArrayBuffer(0))).toThrow(ReceiptUploadError);

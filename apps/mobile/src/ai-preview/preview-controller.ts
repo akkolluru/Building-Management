@@ -9,6 +9,7 @@ import {
 } from '@repo/shared';
 import type { PendingDraftRecord } from '../contracts/index.js';
 import type { SupabaseQueryResult } from '../data/read-repository.js';
+import { executeWithReceiptSelfHeal } from '../receipts/receipt-upload.js';
 import type { FileSystemPort } from '../storage/file-store.js';
 import type {
   PendingDraftsRepository,
@@ -410,6 +411,8 @@ export interface ConfirmDraftEntryInput {
   entriesRepo?: DraftEntriesRepositoryPort | undefined;
   fileSystemPort: FileSystemPort;
   receiptStoragePath?: string | null | undefined;
+  uploadLocalReceipt?:
+    ((localReceiptUri: string, entryClientRequestId: string) => Promise<string>) | undefined;
   now?: (() => Date) | undefined;
 }
 
@@ -441,10 +444,13 @@ export async function confirmDraftEntry(
     );
   }
 
-  const resolvedReceiptPath =
+  const explicitReceiptPath =
     input.receiptStoragePath !== undefined && input.receiptStoragePath !== null
       ? input.receiptStoragePath
-      : (submitPayload.fields.receipt_storage_path ?? entry.uploaded_receipt_path ?? null);
+      : (submitPayload.fields.receipt_storage_path ?? null);
+
+  let resolvedReceiptPath: string | null =
+    explicitReceiptPath ?? entry.uploaded_receipt_path ?? null;
 
   const confirmedDiff = buildConfirmedDiff(entry.parsed_entry, submitPayload);
 
@@ -456,17 +462,75 @@ export async function confirmDraftEntry(
 
   let rpcResult: CreateTransactionReplayResultDto;
   try {
-    rpcResult = await transactionRepo.createTransaction({
-      clientRequestId: entry.client_request_id,
-      fields: {
-        ...submitPayload.fields,
-        receipt_storage_path: resolvedReceiptPath,
-      },
-      allocations: submitPayload.allocations,
-      aiParseLogId: draft.ai_parse_log_id,
-      aiEntryIndex: entry.entry_index,
-      confirmedDiff,
-    });
+    const localReceiptUri =
+      typeof entry.local_receipt_uri === 'string' && entry.local_receipt_uri.trim().length > 0
+        ? entry.local_receipt_uri.trim()
+        : null;
+
+    if (
+      explicitReceiptPath === null &&
+      localReceiptUri !== null &&
+      input.uploadLocalReceipt !== undefined
+    ) {
+      const uploadLocalReceipt = input.uploadLocalReceipt;
+      const healOutcome = await executeWithReceiptSelfHeal({
+        initialUploadedPath: resolvedReceiptPath,
+        localFileUri: localReceiptUri,
+        uploadFresh: (uri) => uploadLocalReceipt(uri, entry.client_request_id),
+        persistUploadedPath: async (storagePath) => {
+          resolvedReceiptPath = storagePath;
+          await entriesRepo.upsertDraftEntries(draft.user_id, draft.id, [
+            {
+              ...entry,
+              status: 'submitting',
+              uploaded_receipt_path: storagePath,
+              transaction_id: null,
+              error_message: null,
+              updated_at_iso: (input.now ?? (() => new Date()))().toISOString(),
+            },
+          ]);
+        },
+        clearUploadedPath: async () => {
+          resolvedReceiptPath = null;
+          await entriesRepo.upsertDraftEntries(draft.user_id, draft.id, [
+            {
+              ...entry,
+              status: 'submitting',
+              uploaded_receipt_path: null,
+              transaction_id: null,
+              error_message: null,
+              updated_at_iso: (input.now ?? (() => new Date()))().toISOString(),
+            },
+          ]);
+        },
+        submitWithPath: async (storagePath) =>
+          transactionRepo.createTransaction({
+            clientRequestId: entry.client_request_id,
+            fields: {
+              ...submitPayload.fields,
+              receipt_storage_path: storagePath,
+            },
+            allocations: submitPayload.allocations,
+            aiParseLogId: draft.ai_parse_log_id,
+            aiEntryIndex: entry.entry_index,
+            confirmedDiff,
+          }),
+      });
+      rpcResult = healOutcome.result;
+      resolvedReceiptPath = healOutcome.storagePath;
+    } else {
+      rpcResult = await transactionRepo.createTransaction({
+        clientRequestId: entry.client_request_id,
+        fields: {
+          ...submitPayload.fields,
+          receipt_storage_path: resolvedReceiptPath,
+        },
+        allocations: submitPayload.allocations,
+        aiParseLogId: draft.ai_parse_log_id,
+        aiEntryIndex: entry.entry_index,
+        confirmedDiff,
+      });
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     await entriesRepo.updateEntryStatus(draft.user_id, entry.id, 'pending', {

@@ -94,6 +94,7 @@ export async function GET(request: Request): Promise<NextResponse> {
         'Cache-Control': 'no-store, private',
         Pragma: 'no-cache',
         Vary: 'Authorization, Cookie',
+        'X-Content-Type-Options': 'nosniff',
       },
     });
   } catch (error) {

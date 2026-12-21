@@ -79,6 +79,8 @@ export interface MultiEntryPreviewScreenProps {
     ((candidate: NearDuplicateCandidate) => Promise<NearDuplicateGuardrailResult>) | undefined;
   renderReceiptSection?: ((context: ReceiptSlotContext) => ReactNode) | undefined;
   receiptStoragePath?: string | null | undefined;
+  uploadLocalReceipt?:
+    ((localReceiptUri: string, entryClientRequestId: string) => Promise<string>) | undefined;
   allowSingleEntrySkip?: boolean | undefined;
   onTransactionSaved?: ((event: PreviewTransactionSavedEvent) => void) | undefined;
   onDraftDiscarded?: ((draftId: string) => void) | undefined;
@@ -153,6 +155,7 @@ export function MultiEntryPreviewScreen({
   onCheckNearDuplicate,
   renderReceiptSection,
   receiptStoragePath,
+  uploadLocalReceipt,
   allowSingleEntrySkip = false,
   onTransactionSaved,
   onDraftDiscarded,
@@ -262,6 +265,7 @@ export function MultiEntryPreviewScreen({
           entriesRepo,
           fileSystemPort,
           receiptStoragePath,
+          uploadLocalReceipt,
         });
 
         setLoadState({
@@ -292,6 +296,7 @@ export function MultiEntryPreviewScreen({
       receiptStoragePath,
       session,
       transactionRepo,
+      uploadLocalReceipt,
     ],
   );
 
