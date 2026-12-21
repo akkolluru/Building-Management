@@ -195,124 +195,7 @@ export async function orchestrateParseEntry(
   const { supabase, user, payload } = input;
   const now = input.now ?? new Date();
 
-  // 1. Fetch opening_balance_date and validate/clamp reference_date_ist (+1d skew clamp)
-  const { data: settingsRow, error: settingsError } = await supabase
-    .from('app_settings')
-    .select('opening_balance_date')
-    .limit(1)
-    .maybeSingle<AppSettingsDateRow>();
-
-  if (settingsError || !settingsRow?.opening_balance_date) {
-    return {
-      status: 500,
-      body: { error: 'Failed to load application accounting settings.' },
-    };
-  }
-
-  const openingBalanceDate = settingsRow.opening_balance_date;
-  const todayIst = getTodayIst(now);
-  const tomorrowIst = addDaysIsoDate(todayIst, 1);
-
-  if (payload.reference_date_ist < openingBalanceDate) {
-    return {
-      status: 400,
-      body: {
-        error: `reference_date_ist cannot be earlier than opening_balance_date (${openingBalanceDate}).`,
-      },
-    };
-  }
-
-  if (payload.reference_date_ist > tomorrowIst) {
-    return {
-      status: 400,
-      body: {
-        error: `reference_date_ist cannot be more than 1 day ahead of current IST date (${todayIst}).`,
-      },
-    };
-  }
-
-  const clampedReferenceDate =
-    payload.reference_date_ist > todayIst ? todayIst : payload.reference_date_ist;
-  const referenceWeekdayIst = getIstWeekday(clampedReferenceDate);
-
-  // 2. Idempotency-First Replay BEFORE rate-limiting, Storage download, or Gemini call
-  const { data: existingLog, error: existingLogError } = await supabase
-    .from('ai_parse_logs')
-    .select('id, status, transcript, raw_ai_response, skipped_entry_indices')
-    .eq('created_by', user.id)
-    .eq('client_request_id', payload.client_request_id)
-    .maybeSingle<ExistingAiParseLogRow>();
-
-  if (existingLogError) {
-    return {
-      status: 500,
-      body: { error: 'Failed to check existing parse log for idempotency.' },
-    };
-  }
-
-  if (existingLog) {
-    if (existingLog.status === 'failed' || existingLog.status === 'discarded') {
-      return {
-        status: 409,
-        body: {
-          error:
-            'This parse request is in a terminal state. Retry with a new client_request_id to parse again.',
-          code: 'PARSE_LOG_TERMINAL',
-        },
-      };
-    }
-
-    const { data: confirmedRows, error: confirmedError } = await supabase
-      .from('transactions')
-      .select('ai_parse_entry_index')
-      .eq('ai_parse_log_id', existingLog.id)
-      .is('deleted_at', null)
-      .returns<ConfirmedTransactionIndexRow[]>();
-
-    if (confirmedError) {
-      return {
-        status: 500,
-        body: { error: 'Failed to load confirmed entry indices for parse log replay.' },
-      };
-    }
-
-    const storedPayload = StoredRawAiResponseSchema.safeParse(existingLog.raw_ai_response);
-    if (!storedPayload.success) {
-      return {
-        status: 500,
-        body: { error: 'Stored AI parse response is corrupted or unreadable.' },
-      };
-    }
-
-    const confirmedEntryIndices = normalizeEntryIndices(
-      (confirmedRows ?? []).map((row) => row.ai_parse_entry_index),
-    );
-    const skippedEntryIndices = normalizeEntryIndices(existingLog.skipped_entry_indices ?? []);
-
-    const replayBody: ParseEntryResponseDto = {
-      ai_parse_log_id: existingLog.id,
-      transcript: existingLog.transcript ?? '',
-      parse_warnings: storedPayload.data.parse_warnings,
-      entries: storedPayload.data.entries,
-      confirmed_entry_indices: confirmedEntryIndices,
-      skipped_entry_indices: skippedEntryIndices,
-    };
-
-    const validatedReplay = ParseEntryResponseSchema.safeParse(replayBody);
-    if (!validatedReplay.success) {
-      return {
-        status: 500,
-        body: { error: 'Stored AI parse replay response failed schema validation.' },
-      };
-    }
-
-    return {
-      status: 200,
-      body: validatedReplay.data,
-    };
-  }
-
-  // 2b. Per-user concurrency gate & pre-download/pre-Gemini sliding-window burst limiter
+  // 0. Per-user concurrency gate before any DB lookup to block concurrent replay floods
   const releaseConcurrency = parseEntryConcurrencyGate.tryAcquire(user.id);
   if (!releaseConcurrency) {
     return {
@@ -326,6 +209,124 @@ export async function orchestrateParseEntry(
   }
 
   try {
+    // 1. Fetch opening_balance_date and validate/clamp reference_date_ist (+1d skew clamp)
+    const { data: settingsRow, error: settingsError } = await supabase
+      .from('app_settings')
+      .select('opening_balance_date')
+      .limit(1)
+      .maybeSingle<AppSettingsDateRow>();
+
+    if (settingsError || !settingsRow?.opening_balance_date) {
+      return {
+        status: 500,
+        body: { error: 'Failed to load application accounting settings.' },
+      };
+    }
+
+    const openingBalanceDate = settingsRow.opening_balance_date;
+    const todayIst = getTodayIst(now);
+    const tomorrowIst = addDaysIsoDate(todayIst, 1);
+
+    if (payload.reference_date_ist < openingBalanceDate) {
+      return {
+        status: 400,
+        body: {
+          error: `reference_date_ist cannot be earlier than opening_balance_date (${openingBalanceDate}).`,
+        },
+      };
+    }
+
+    if (payload.reference_date_ist > tomorrowIst) {
+      return {
+        status: 400,
+        body: {
+          error: `reference_date_ist cannot be more than 1 day ahead of current IST date (${todayIst}).`,
+        },
+      };
+    }
+
+    const clampedReferenceDate =
+      payload.reference_date_ist > todayIst ? todayIst : payload.reference_date_ist;
+    const referenceWeekdayIst = getIstWeekday(clampedReferenceDate);
+
+    // 2. Idempotency-First Replay BEFORE rate-limiting, Storage download, or Gemini call
+    const { data: existingLog, error: existingLogError } = await supabase
+      .from('ai_parse_logs')
+      .select('id, status, transcript, raw_ai_response, skipped_entry_indices')
+      .eq('created_by', user.id)
+      .eq('client_request_id', payload.client_request_id)
+      .maybeSingle<ExistingAiParseLogRow>();
+
+    if (existingLogError) {
+      return {
+        status: 500,
+        body: { error: 'Failed to check existing parse log for idempotency.' },
+      };
+    }
+
+    if (existingLog) {
+      if (existingLog.status === 'failed' || existingLog.status === 'discarded') {
+        return {
+          status: 409,
+          body: {
+            error:
+              'This parse request is in a terminal state. Retry with a new client_request_id to parse again.',
+            code: 'PARSE_LOG_TERMINAL',
+          },
+        };
+      }
+
+      const { data: confirmedRows, error: confirmedError } = await supabase
+        .from('transactions')
+        .select('ai_parse_entry_index')
+        .eq('ai_parse_log_id', existingLog.id)
+        .is('deleted_at', null)
+        .returns<ConfirmedTransactionIndexRow[]>();
+
+      if (confirmedError) {
+        return {
+          status: 500,
+          body: { error: 'Failed to load confirmed entry indices for parse log replay.' },
+        };
+      }
+
+      const storedPayload = StoredRawAiResponseSchema.safeParse(existingLog.raw_ai_response);
+      if (!storedPayload.success) {
+        return {
+          status: 500,
+          body: { error: 'Stored AI parse response is corrupted or unreadable.' },
+        };
+      }
+
+      const confirmedEntryIndices = normalizeEntryIndices(
+        (confirmedRows ?? []).map((row) => row.ai_parse_entry_index),
+      );
+      const skippedEntryIndices = normalizeEntryIndices(existingLog.skipped_entry_indices ?? []);
+
+      const replayBody: ParseEntryResponseDto = {
+        ai_parse_log_id: existingLog.id,
+        transcript: existingLog.transcript ?? '',
+        parse_warnings: storedPayload.data.parse_warnings,
+        entries: storedPayload.data.entries,
+        confirmed_entry_indices: confirmedEntryIndices,
+        skipped_entry_indices: skippedEntryIndices,
+      };
+
+      const validatedReplay = ParseEntryResponseSchema.safeParse(replayBody);
+      if (!validatedReplay.success) {
+        return {
+          status: 500,
+          body: { error: 'Stored AI parse replay response failed schema validation.' },
+        };
+      }
+
+      return {
+        status: 200,
+        body: validatedReplay.data,
+      };
+    }
+
+    // 2b. Pre-download/pre-Gemini sliding-window burst limiter
     if (process.env.NODE_ENV !== 'test' || enableBurstLimiterInTest) {
       const burstCheck = parseEntryBurstLimiter.check(user.id);
       if (!burstCheck.allowed) {

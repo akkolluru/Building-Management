@@ -142,6 +142,23 @@ describe('readJsonWithByteLimit', () => {
     }
   });
 
+  it('returns 400 on malformed UTF-8 bytes within byte limit', async () => {
+    const invalidUtf8 = new Uint8Array([0x7b, 0x22, 0xff, 0xfe, 0x22, 0x7d]);
+    const req = new Request('https://app.example.com/api/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: invalidUtf8,
+    });
+
+    const result = await readJsonWithByteLimit(req, 1024);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.response.status).toBe(400);
+      expect(result.response.headers.get('cache-control')).toBe('no-store, private');
+      expect(await result.response.json()).toEqual({ error: 'Invalid JSON request body.' });
+    }
+  });
+
   it('parses valid JSON within byte limit', async () => {
     const payload = { hello: 'world', count: 42 };
     const serialized = JSON.stringify(payload);
@@ -325,6 +342,63 @@ describe('resolveExpectedOrigin X-Forwarded-Host hardening', () => {
         }),
       ),
     ).toBe('https://apt-ledger-preview.vercel.app');
+  });
+
+  it('rejects loopback X-Forwarded-Host, http downgrade, and spoofed Host in NODE_ENV=production', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      process.env.APP_ORIGIN = 'https://portal.society.in';
+      delete process.env.VERCEL_URL;
+
+      // Loopback X-Forwarded-Host must be rejected in production even when request.url is localhost
+      expect(
+        resolveExpectedOrigin(
+          new Request('http://localhost:3000/auth/callback', {
+            headers: {
+              'x-forwarded-host': 'localhost:9999',
+              'x-forwarded-proto': 'https',
+            },
+          }),
+        ),
+      ).toBeNull();
+
+      // Protocol downgrade via X-Forwarded-Proto: http must be rejected in production
+      expect(
+        resolveExpectedOrigin(
+          new Request('http://localhost:3000/auth/callback', {
+            headers: {
+              'x-forwarded-host': 'portal.society.in',
+              'x-forwarded-proto': 'http',
+            },
+          }),
+        ),
+      ).toBeNull();
+
+      // Spoofed Host header must be rejected when APP_ORIGIN is configured
+      expect(
+        resolveExpectedOrigin(
+          new Request('https://portal.society.in/api/admin/revoke-user', {
+            headers: {
+              host: 'evil.attacker.com',
+            },
+          }),
+        ),
+      ).toBeNull();
+
+      // Legitimate HTTPS production Host / X-Forwarded-Host still succeeds
+      expect(
+        resolveExpectedOrigin(
+          new Request('http://localhost:3000/auth/callback', {
+            headers: {
+              'x-forwarded-host': 'portal.society.in',
+              'x-forwarded-proto': 'https',
+            },
+          }),
+        ),
+      ).toBe('https://portal.society.in');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -756,6 +830,78 @@ describe('GET /api/app-version cache & per-IP rate limiting', () => {
     );
     expect(otherIp.status).toBe(200);
     expect(mockCreateAnonClient).toHaveBeenCalledTimes(1);
+  });
+
+  it('prefers x-vercel-forwarded-for and x-real-ip over spoofed leftmost x-forwarded-for', async () => {
+    // Exhaust 60 requests with rotating spoofed leftmost X-Forwarded-For but fixed x-real-ip
+    for (let i = 1; i <= 60; i += 1) {
+      const res = await appVersionGet(
+        new Request(`https://app.example.com/api/app-version?_=real-${i}`, {
+          headers: {
+            'x-forwarded-for': `198.51.100.${i}, 203.0.113.50`,
+            'x-real-ip': '203.0.113.50',
+          },
+        }),
+      );
+      expect(res.status).toBe(200);
+    }
+
+    // 61st request with a different spoofed leftmost XFF is still blocked under x-real-ip
+    const blockedRealIp = await appVersionGet(
+      new Request('https://app.example.com/api/app-version?_=real-61', {
+        headers: {
+          'x-forwarded-for': '198.51.100.250, 203.0.113.50',
+          'x-real-ip': '203.0.113.50',
+        },
+      }),
+    );
+    expect(blockedRealIp.status).toBe(429);
+
+    // x-vercel-forwarded-for takes precedence over both x-real-ip and x-forwarded-for
+    for (let i = 1; i <= 60; i += 1) {
+      const res = await appVersionGet(
+        new Request(`https://app.example.com/api/app-version?_=vercel-${i}`, {
+          headers: {
+            'x-forwarded-for': `192.0.2.${i}`,
+            'x-real-ip': `198.51.100.${i}`,
+            'x-vercel-forwarded-for': '203.0.113.77',
+          },
+        }),
+      );
+      expect(res.status).toBe(200);
+    }
+
+    const blockedVercelIp = await appVersionGet(
+      new Request('https://app.example.com/api/app-version?_=vercel-61', {
+        headers: {
+          'x-forwarded-for': '192.0.2.250',
+          'x-real-ip': '198.51.100.250',
+          'x-vercel-forwarded-for': '203.0.113.77',
+        },
+      }),
+    );
+    expect(blockedVercelIp.status).toBe(429);
+
+    // Arbitrary non-IP spoofed strings collapse to a single 'unknown' bucket
+    for (let i = 1; i <= 60; i += 1) {
+      const res = await appVersionGet(
+        new Request(`https://app.example.com/api/app-version?_=spoof-${i}`, {
+          headers: {
+            'x-forwarded-for': `not-an-ip-${i}`,
+          },
+        }),
+      );
+      expect(res.status).toBe(200);
+    }
+
+    const blockedSpoof = await appVersionGet(
+      new Request('https://app.example.com/api/app-version?_=spoof-61', {
+        headers: {
+          'x-forwarded-for': 'totally-different-invalid-string',
+        },
+      }),
+    );
+    expect(blockedSpoof.status).toBe(429);
   });
 });
 

@@ -84,7 +84,7 @@ export async function readJsonWithByteLimit<T = unknown>(
         combined.set(chunk, offset);
         offset += chunk.byteLength;
       }
-      bodyText = new TextDecoder('utf-8').decode(combined);
+      bodyText = new TextDecoder('utf-8', { fatal: true }).decode(combined);
     } else {
       bodyText = await request.text();
       if (Buffer.byteLength(bodyText, 'utf8') > limit) {
@@ -337,32 +337,50 @@ export function resolveExpectedOrigin(request: Request): string | null {
       return null;
     }
 
+    const isProduction = process.env.NODE_ENV === 'production';
+    const appOriginHost = parseHostnameFromEnv(process.env.APP_ORIGIN);
+    const vercelHost = parseHostnameFromEnv(process.env.VERCEL_URL);
+    const hasConfiguredOriginEnv = Boolean(appOriginHost || vercelHost);
+
+    if (isProduction && hasConfiguredOriginEnv && parsed.protocol !== 'https:') {
+      return null;
+    }
+
+    const targetHostname = parsed.hostname.toLowerCase();
+    const allowedHostnames = new Set<string>();
+    if (!isProduction) {
+      for (const loopback of LOOPBACK_HOSTNAMES) {
+        allowedHostnames.add(loopback);
+      }
+    }
+
+    if (fallbackUrl?.hostname) {
+      const fallbackHostname = fallbackUrl.hostname.toLowerCase();
+      if (!isProduction || !isLoopbackHostname(fallbackHostname)) {
+        allowedHostnames.add(fallbackHostname);
+      }
+    }
+
+    if (appOriginHost) {
+      allowedHostnames.add(appOriginHost);
+    }
+
+    if (vercelHost) {
+      allowedHostnames.add(vercelHost);
+    }
+
     if (rawForwardedHost !== null) {
-      const forwardedHostname = parsed.hostname.toLowerCase();
-      const allowedHostnames = new Set<string>(LOOPBACK_HOSTNAMES);
-
-      if (fallbackUrl?.hostname) {
-        allowedHostnames.add(fallbackUrl.hostname.toLowerCase());
-      }
-
-      const appOriginHost = parseHostnameFromEnv(process.env.APP_ORIGIN);
-      if (appOriginHost) {
-        allowedHostnames.add(appOriginHost);
-      }
-
-      const vercelHost = parseHostnameFromEnv(process.env.VERCEL_URL);
-      if (vercelHost) {
-        allowedHostnames.add(vercelHost);
-      }
-
-      const hasConfiguredOriginEnv = Boolean(appOriginHost || vercelHost);
       const isTrustedDevProxyFallback =
-        process.env.NODE_ENV !== 'production' &&
+        !isProduction &&
         !hasConfiguredOriginEnv &&
         rawHostHeader === null &&
         isLoopbackHostname(fallbackUrl?.hostname);
 
-      if (!allowedHostnames.has(forwardedHostname) && !isTrustedDevProxyFallback) {
+      if (!allowedHostnames.has(targetHostname) && !isTrustedDevProxyFallback) {
+        return null;
+      }
+    } else if (rawHostHeader !== null && hasConfiguredOriginEnv) {
+      if (!allowedHostnames.has(targetHostname)) {
         return null;
       }
     }
