@@ -92,6 +92,7 @@ describe('app.config.ts public-only extra config', () => {
     expect(config.name).toBe('Apartment Ledger');
     expect(config.slug).toBe('apartment-maintenance-ledger');
     expect(config.scheme).toBe('apartmentledger');
+    expect(config.version).toBe('1.0.0');
     expect(config.android?.package).toBe('com.apartment.maintenanceledger');
     expect(config.android?.versionCode).toBe(1);
     expect(config.extra).toEqual({
@@ -104,6 +105,7 @@ describe('app.config.ts public-only extra config', () => {
     expect(config.plugins).toEqual([
       '@react-native-google-signin/google-signin',
       './plugins/withAndroidSecurityFlags.cjs',
+      './plugins/withReleaseSigningAndProguard.cjs',
     ]);
   });
 });
