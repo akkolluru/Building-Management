@@ -5,8 +5,8 @@ set -euo pipefail
 # Generates an RSA 4096 PKCS12 keystore outside the git repository,
 # never logs passwords, and prints Release SHA-1 and SHA-256 fingerprints.
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel 2>/dev/null || cd "${SCRIPT_DIR}/../../.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(git -C "${SCRIPT_DIR}" rev-parse --show-toplevel 2>/dev/null || (cd "${SCRIPT_DIR}/../../.." && pwd -P))"
 
 DEFAULT_KEYSTORE_PATH="${HOME}/.android/keystores/apartment-ledger-release.jks"
 DEFAULT_ALIAS="apartment-ledger-release"
@@ -29,7 +29,7 @@ resolve_abs_path() {
   dir_part="$(dirname "${expanded}")"
   base_part="$(basename "${expanded}")"
   if [[ -d "${dir_part}" ]]; then
-    echo "$(cd "${dir_part}" && pwd)/${base_part}"
+    echo "$(cd "${dir_part}" && pwd -P)/${base_part}"
   else
     # Walk up until an existing parent directory is found
     local prefix="${dir_part}"
@@ -39,7 +39,7 @@ resolve_abs_path() {
       prefix="$(dirname "${prefix}")"
     done
     if [[ -d "${prefix}" ]]; then
-      echo "$(cd "${prefix}" && pwd)/${suffix}"
+      echo "$(cd "${prefix}" && pwd -P)/${suffix}"
     else
       echo "${expanded}"
     fi
@@ -53,8 +53,9 @@ echo ""
 
 read -r -p "Keystore output path [${DEFAULT_KEYSTORE_PATH}]: " INPUT_PATH
 KEYSTORE_PATH="${INPUT_PATH:-${DEFAULT_KEYSTORE_PATH}}"
+EXPANDED_KEYSTORE_PATH="${KEYSTORE_PATH/#\~/${HOME}}"
 ABS_KEYSTORE_PATH="$(resolve_abs_path "${KEYSTORE_PATH}")"
-ABS_REPO_ROOT="$(cd "${REPO_ROOT}" && pwd)"
+ABS_REPO_ROOT="$(cd "${REPO_ROOT}" && pwd -P)"
 
 case "${ABS_KEYSTORE_PATH}" in
   "${ABS_REPO_ROOT}"|"${ABS_REPO_ROOT}/"*)
@@ -63,6 +64,11 @@ case "${ABS_KEYSTORE_PATH}" in
     exit 1
     ;;
 esac
+
+if [[ -L "${EXPANDED_KEYSTORE_PATH}" || -L "${ABS_KEYSTORE_PATH}" ]]; then
+  echo "ERROR: Refusing to write keystore to a symlink path (${ABS_KEYSTORE_PATH})." >&2
+  exit 1
+fi
 
 if [[ -e "${ABS_KEYSTORE_PATH}" ]]; then
   echo "ERROR: File already exists at ${ABS_KEYSTORE_PATH}." >&2
@@ -118,8 +124,11 @@ else
   fi
 fi
 
-mkdir -p "$(dirname "${ABS_KEYSTORE_PATH}")"
-chmod 700 "$(dirname "${ABS_KEYSTORE_PATH}")"
+KEYSTORE_DIR="$(dirname "${ABS_KEYSTORE_PATH}")"
+if [[ ! -d "${KEYSTORE_DIR}" ]]; then
+  mkdir -p "${KEYSTORE_DIR}"
+  chmod 700 "${KEYSTORE_DIR}"
+fi
 
 export KEYSTORE_PASS KEY_PASS
 

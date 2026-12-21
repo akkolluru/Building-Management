@@ -14,6 +14,7 @@ interface ManifestPermission {
 
 interface MockAndroidManifest {
   manifest: {
+    $?: Record<string, string>;
     application?: ManifestApplication[];
     'uses-permission'?: ManifestPermission[];
   };
@@ -47,11 +48,35 @@ describe('withAndroidSecurityFlags config plugin', () => {
     const result = securityPlugin.applyAndroidSecurityFlags(manifest);
     const appAttrs = result.manifest.application?.[0]?.$;
 
+    expect(result.manifest.$?.['xmlns:tools']).toBe('http://schemas.android.com/tools');
     expect(appAttrs?.['android:allowBackup']).toBe('false');
     expect(appAttrs?.['android:usesCleartextTraffic']).toBe('false');
+    expect(appAttrs?.['tools:replace']).toBe('android:allowBackup,android:usesCleartextTraffic');
   });
 
-  it('strips android.permission.REQUEST_INSTALL_PACKAGES while preserving other permissions', () => {
+  it('preserves existing tools:replace entries without duplicating required attributes', () => {
+    const manifest: MockAndroidManifest = {
+      manifest: {
+        application: [
+          {
+            $: {
+              'android:name': '.MainApplication',
+              'tools:replace': 'android:label, android:allowBackup',
+            },
+          },
+        ],
+      },
+    };
+
+    const result = securityPlugin.applyAndroidSecurityFlags(manifest);
+    const appAttrs = result.manifest.application?.[0]?.$;
+
+    expect(appAttrs?.['tools:replace']).toBe(
+      'android:label,android:allowBackup,android:usesCleartextTraffic',
+    );
+  });
+
+  it('replaces REQUEST_INSTALL_PACKAGES with tools:node="remove" idempotently while preserving other permissions', () => {
     const manifest: MockAndroidManifest = {
       manifest: {
         application: [{ $: { 'android:name': '.MainApplication' } }],
@@ -63,13 +88,20 @@ describe('withAndroidSecurityFlags config plugin', () => {
       },
     };
 
-    const result = securityPlugin.applyAndroidSecurityFlags(manifest);
-    const permissions = (result.manifest['uses-permission'] ?? []).map(
-      (item) => item.$['android:name'],
-    );
+    const firstPass = securityPlugin.applyAndroidSecurityFlags(manifest);
+    const secondPass = securityPlugin.applyAndroidSecurityFlags(firstPass);
+    const permissions = secondPass.manifest['uses-permission'] ?? [];
 
-    expect(permissions).toEqual(['android.permission.INTERNET', 'android.permission.VIBRATE']);
-    expect(permissions).not.toContain('android.permission.REQUEST_INSTALL_PACKAGES');
+    expect(permissions).toEqual([
+      { $: { 'android:name': 'android.permission.INTERNET' } },
+      { $: { 'android:name': 'android.permission.VIBRATE' } },
+      {
+        $: {
+          'android:name': 'android.permission.REQUEST_INSTALL_PACKAGES',
+          'tools:node': 'remove',
+        },
+      },
+    ]);
   });
 
   it('throws on malformed manifest without root manifest element', () => {

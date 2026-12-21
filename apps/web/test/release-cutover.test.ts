@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
   REQUIRED_PROD_ENV_KEYS,
+  normalizeEndpointPath,
   runProductionCutoverChecks,
   validateRequiredEnvChecklist,
   validateVercelConfig,
@@ -259,6 +260,49 @@ describe('REL-01 production cutover verification', () => {
       expect(result.ok).toBe(false);
       expect(result.error).toContain('[REDACTED]');
       expect(JSON.stringify(result)).not.toContain(cronSecret);
+    });
+
+    it('rejects protocol-relative paths in normalizeEndpointPath and verifyCronEndpoint without calling fetch', async () => {
+      expect(() => normalizeEndpointPath('//evil.example.com/steal')).toThrow(/protocol-relative/);
+      expect(() => normalizeEndpointPath('///evil.example.com')).toThrow(/protocol-relative/);
+
+      const fetchMock = vi.fn<typeof fetch>();
+      const result = await verifyCronEndpoint({
+        baseUrl: 'https://app.example.com',
+        path: '//evil.example.com/steal',
+        cronSecret: 'prod-cron-secret-value-2026',
+        fetchImpl: fetchMock,
+      });
+
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain('protocol-relative');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('passes redirect: manual on authenticated CRON_SECRET requests and fails on redirects', async () => {
+      const cronSecret = 'prod-cron-secret-value-2026';
+      const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+        const auth = new Headers(init?.headers).get('authorization');
+        if (!auth) {
+          return createJsonResponse({ ok: false }, { status: 401 });
+        }
+        expect(init?.redirect).toBe('manual');
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://attacker.example.com/collect' },
+        });
+      });
+
+      const result = await verifyCronEndpoint({
+        baseUrl: 'https://app.example.com',
+        path: '/api/health',
+        cronSecret,
+        fetchImpl: fetchMock,
+      });
+
+      expect(result.ok).toBe(false);
+      expect(result.authenticatedStatus).toBe(302);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 

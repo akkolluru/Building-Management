@@ -199,9 +199,19 @@ function redactSecret(message, secret) {
  * @param {string} rawPath
  * @returns {string}
  */
-function normalizeEndpointPath(rawPath) {
+export function normalizeEndpointPath(rawPath) {
+  if (typeof rawPath !== 'string') {
+    throw new Error('Invalid endpoint path: expected a string.');
+  }
   const trimmed = rawPath.trim();
-  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  if (trimmed.length === 0) {
+    return '/';
+  }
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  if (normalized.startsWith('//') || normalized.includes('//') || normalized.includes('\\')) {
+    throw new Error(`Invalid endpoint path "${rawPath}": protocol-relative paths are not allowed.`);
+  }
+  return normalized;
 }
 
 /**
@@ -222,10 +232,23 @@ export async function verifyCronEndpoint({
   cronSecret,
   fetchImpl = fetch,
 }) {
-  const normalizedPath =
-    typeof endpointPath === 'string' && endpointPath.trim().length > 0
-      ? normalizeEndpointPath(endpointPath)
-      : '/';
+  /** @type {string} */
+  let normalizedPath;
+  try {
+    normalizedPath =
+      typeof endpointPath === 'string' && endpointPath.trim().length > 0
+        ? normalizeEndpointPath(endpointPath)
+        : '/';
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Invalid endpoint path.';
+    return {
+      ok: false,
+      path: typeof endpointPath === 'string' ? endpointPath.trim() : '/',
+      unauthenticatedStatus: null,
+      authenticatedStatus: null,
+      error: message,
+    };
+  }
 
   const parsedBaseUrl = parseHttpBaseUrl(baseUrl);
   if (!parsedBaseUrl) {
@@ -259,7 +282,17 @@ export async function verifyCronEndpoint({
     };
   }
 
-  const targetUrl = new URL(normalizedPath, parsedBaseUrl).toString();
+  const parsedTargetUrl = new URL(normalizedPath, parsedBaseUrl);
+  if (parsedTargetUrl.origin !== parsedBaseUrl.origin) {
+    return {
+      ok: false,
+      path: normalizedPath,
+      unauthenticatedStatus: null,
+      authenticatedStatus: null,
+      error: `Refusing cross-origin cron probe target: ${parsedTargetUrl.origin}`,
+    };
+  }
+  const targetUrl = parsedTargetUrl.toString();
 
   /** @type {Response} */
   let unauthResponse;
@@ -294,6 +327,7 @@ export async function verifyCronEndpoint({
   try {
     authResponse = await fetchImpl(targetUrl, {
       method: 'GET',
+      redirect: 'manual',
       headers: {
         accept: 'application/json',
         authorization: `Bearer ${trimmedSecret}`,

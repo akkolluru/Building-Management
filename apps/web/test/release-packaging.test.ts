@@ -112,6 +112,27 @@ describe('REL-02 GitHub release packaging utilities', () => {
         apkFilename: 'app.zip',
       }),
     ).toThrow();
+
+    expect(() =>
+      buildGitHubReleaseApkUrl({
+        versionName: '1.0.0',
+        apkFilename: ' app.apk',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      buildGitHubReleaseApkUrl({
+        versionName: '1.0.0',
+        apkFilename: 'app.apk ',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      buildGitHubReleaseApkUrl({
+        versionName: '1.0.0',
+        apkFilename: 'app$name.apk',
+      }),
+    ).toThrow();
   });
 
   it('builds release metadata passing AppVersionResponseSchema.safeParse', () => {
@@ -207,7 +228,7 @@ describe('REL-02 GitHub release packaging utilities', () => {
     });
 
     const result = await verifyLiveAppVersionMatches({
-      baseUrl: 'https://ledger.example.com/',
+      baseUrl: 'https://ledger.example.com/ignored/subpath?foo=bar#hash',
       expectedMetadata,
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
