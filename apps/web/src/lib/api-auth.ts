@@ -217,7 +217,12 @@ export function createConcurrencyGate(maxConcurrentPerKey: number): ConcurrencyG
   };
 }
 
-function parseHostnameFromEnv(rawValue: string | undefined): string | null {
+interface ConfiguredOriginEnv {
+  hostname: string;
+  host: string;
+}
+
+function parseConfiguredOriginFromEnv(rawValue: string | undefined): ConfiguredOriginEnv | null {
   const trimmed = rawValue?.trim();
   if (!trimmed) {
     return null;
@@ -226,10 +231,36 @@ function parseHostnameFromEnv(rawValue: string | undefined): string | null {
   try {
     const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
     const parsed = new URL(withScheme);
-    return parsed.hostname ? parsed.hostname.toLowerCase() : null;
+    if (!parsed.hostname) {
+      return null;
+    }
+    return {
+      hostname: parsed.hostname.toLowerCase(),
+      host: parsed.host.toLowerCase(),
+    };
   } catch {
     return null;
   }
+}
+
+function matchesConfiguredOrigin(parsed: URL, configured: ConfiguredOriginEnv | null): boolean {
+  if (!configured) {
+    return false;
+  }
+  return parsed.host.toLowerCase() === configured.host;
+}
+
+function isRetryableAuthError(
+  error: { name?: string | undefined; status?: number | undefined } | null | undefined,
+): boolean {
+  if (!error) {
+    return false;
+  }
+  return (
+    error.name === 'AuthRetryableFetchError' ||
+    error.status === 0 ||
+    (typeof error.status === 'number' && error.status >= 500)
+  );
 }
 
 function isLoopbackHostname(hostname: string | undefined | null): boolean {
@@ -301,9 +332,25 @@ export function resolveExpectedOrigin(request: Request): string | null {
     fallbackUrl = null;
   }
 
+  const isProduction = process.env.NODE_ENV === 'production';
+  const appOrigin = parseConfiguredOriginFromEnv(process.env.APP_ORIGIN);
+  const vercelOrigin = parseConfiguredOriginFromEnv(process.env.VERCEL_URL);
+  const hasConfiguredOriginEnv = Boolean(appOrigin || vercelOrigin);
+
   if (targetHost === undefined) {
     if (!fallbackUrl || fallbackUrl.origin === 'null') {
       return null;
+    }
+    if (hasConfiguredOriginEnv) {
+      if (isProduction && fallbackUrl.protocol !== 'https:') {
+        return null;
+      }
+      if (
+        !matchesConfiguredOrigin(fallbackUrl, appOrigin) &&
+        !matchesConfiguredOrigin(fallbackUrl, vercelOrigin)
+      ) {
+        return null;
+      }
     }
     return fallbackUrl.origin;
   }
@@ -337,13 +384,17 @@ export function resolveExpectedOrigin(request: Request): string | null {
       return null;
     }
 
-    const isProduction = process.env.NODE_ENV === 'production';
-    const appOriginHost = parseHostnameFromEnv(process.env.APP_ORIGIN);
-    const vercelHost = parseHostnameFromEnv(process.env.VERCEL_URL);
-    const hasConfiguredOriginEnv = Boolean(appOriginHost || vercelHost);
-
-    if (isProduction && hasConfiguredOriginEnv && parsed.protocol !== 'https:') {
-      return null;
+    if (hasConfiguredOriginEnv) {
+      if (isProduction && parsed.protocol !== 'https:') {
+        return null;
+      }
+      if (
+        !matchesConfiguredOrigin(parsed, appOrigin) &&
+        !matchesConfiguredOrigin(parsed, vercelOrigin)
+      ) {
+        return null;
+      }
+      return parsed.origin;
     }
 
     const targetHostname = parsed.hostname.toLowerCase();
@@ -361,26 +412,11 @@ export function resolveExpectedOrigin(request: Request): string | null {
       }
     }
 
-    if (appOriginHost) {
-      allowedHostnames.add(appOriginHost);
-    }
-
-    if (vercelHost) {
-      allowedHostnames.add(vercelHost);
-    }
-
     if (rawForwardedHost !== null) {
       const isTrustedDevProxyFallback =
-        !isProduction &&
-        !hasConfiguredOriginEnv &&
-        rawHostHeader === null &&
-        isLoopbackHostname(fallbackUrl?.hostname);
+        !isProduction && rawHostHeader === null && isLoopbackHostname(fallbackUrl?.hostname);
 
       if (!allowedHostnames.has(targetHostname) && !isTrustedDevProxyFallback) {
-        return null;
-      }
-    } else if (rawHostHeader !== null && hasConfiguredOriginEnv) {
-      if (!allowedHostnames.has(targetHostname)) {
         return null;
       }
     }
@@ -491,6 +527,12 @@ export async function requireApiRole(
     authMethod = 'bearer';
     callerSupabase = createCallerBearerClient(token);
     const { data, error } = await callerSupabase.auth.getUser(token);
+    if (isRetryableAuthError(error)) {
+      return {
+        ok: false,
+        response: jsonNoStore({ error: 'Service temporarily unavailable.' }, { status: 503 }),
+      };
+    }
     if (error || !data.user) {
       return {
         ok: false,
@@ -505,6 +547,12 @@ export async function requireApiRole(
     authMethod = 'cookie';
     callerSupabase = await createServerCookieClient();
     const { data, error } = await callerSupabase.auth.getUser();
+    if (isRetryableAuthError(error)) {
+      return {
+        ok: false,
+        response: jsonNoStore({ error: 'Service temporarily unavailable.' }, { status: 503 }),
+      };
+    }
     if (error || !data.user) {
       return {
         ok: false,

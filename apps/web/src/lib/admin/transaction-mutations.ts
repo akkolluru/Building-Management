@@ -52,7 +52,7 @@ export interface EditTransactionFieldsPayload {
   payment_mode: PaymentMode | null;
   amount_paise: number;
   category_id: string | null;
-  description: string | null;
+  description?: string | undefined;
   transaction_date: string;
 }
 
@@ -376,7 +376,7 @@ export function buildEditTransactionPayload(
           payment_mode: null,
           amount_paise: amountPaise,
           category_id: null,
-          description: trimmedDescription.length > 0 ? trimmedDescription : null,
+          ...(trimmedDescription.length > 0 ? { description: trimmedDescription } : {}),
           transaction_date: trimmedDate,
         }
       : {
@@ -385,7 +385,7 @@ export function buildEditTransactionPayload(
           payment_mode: draft.payment_mode,
           amount_paise: amountPaise,
           category_id: selectedCategory!.id,
-          description: trimmedDescription.length > 0 ? trimmedDescription : null,
+          ...(trimmedDescription.length > 0 ? { description: trimmedDescription } : {}),
           transaction_date: trimmedDate,
         };
 
