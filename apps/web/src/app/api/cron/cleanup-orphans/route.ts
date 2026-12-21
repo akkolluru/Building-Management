@@ -3,6 +3,7 @@ import { jsonNoStore, verifyCronSecret } from '@/lib/api-auth';
 import { cleanupOrphanedStorageObjects } from '@/lib/supabase/service-role';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
 export async function GET(request: Request): Promise<NextResponse> {
   if (!verifyCronSecret(request)) {

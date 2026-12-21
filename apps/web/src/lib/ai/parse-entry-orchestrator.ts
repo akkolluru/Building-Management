@@ -25,12 +25,36 @@ import {
   type GeminiParseContext,
   GeminiParseError,
 } from '@/lib/ai/gemini-parser-types';
-import type { ApiAuthenticatedUser } from '@/lib/api-auth';
+import {
+  type ApiAuthenticatedUser,
+  createConcurrencyGate,
+  createSlidingWindowRateLimiter,
+} from '@/lib/api-auth';
 import { createAiParseLogViaServiceRole } from '@/lib/supabase/service-role';
 
 const VOICE_NOTES_BUCKET = 'voice-notes';
 const RATE_LIMIT_MINUTE_WINDOW_MS = 60_000;
 const MP4_FTYP_MIN_BYTES = 12;
+const MAX_CONCURRENT_PARSES_PER_USER = 2;
+
+const parseEntryConcurrencyGate = createConcurrencyGate(MAX_CONCURRENT_PARSES_PER_USER);
+const parseEntryBurstLimiter = createSlidingWindowRateLimiter({
+  maxRequests: AI_RATE_LIMIT_PER_MINUTE,
+  windowMs: RATE_LIMIT_MINUTE_WINDOW_MS,
+  maxKeys: 5_000,
+});
+let enableBurstLimiterInTest = false;
+
+/**
+ * Resets in-memory concurrency and burst-rate-limit guards between unit tests.
+ */
+export function resetParseEntryGuardsForTest(options?: {
+  enableBurstLimiterInTest?: boolean;
+}): void {
+  parseEntryConcurrencyGate.reset();
+  parseEntryBurstLimiter.reset();
+  enableBurstLimiterInTest = options?.enableBurstLimiterInTest ?? false;
+}
 
 const StoredRawAiResponseSchema = z.object({
   entries: z.array(ParsedEntrySchema).min(1).max(MAX_AI_ENTRIES),
@@ -288,306 +312,337 @@ export async function orchestrateParseEntry(
     };
   }
 
-  // 3. DB-Backed Rate Limits (rolling 60s + current IST calendar day, counting ALL statuses)
-  const oneMinuteAgoIso = new Date(now.getTime() - RATE_LIMIT_MINUTE_WINDOW_MS).toISOString();
-  const { count: minuteCount, error: minuteCountError } = await supabase
-    .from('ai_parse_logs')
-    .select('id', { count: 'exact', head: true })
-    .eq('created_by', user.id)
-    .gte('created_at', oneMinuteAgoIso);
-
-  if (minuteCountError) {
-    return {
-      status: 500,
-      body: { error: 'Failed to evaluate per-minute AI parse rate limit.' },
-    };
-  }
-
-  if ((minuteCount ?? 0) >= AI_RATE_LIMIT_PER_MINUTE) {
+  // 2b. Per-user concurrency gate & pre-download/pre-Gemini sliding-window burst limiter
+  const releaseConcurrency = parseEntryConcurrencyGate.tryAcquire(user.id);
+  if (!releaseConcurrency) {
     return {
       status: 429,
-      headers: { 'Retry-After': '60' },
+      headers: { 'Retry-After': '5' },
       body: {
-        error: `Rate limit exceeded: maximum ${AI_RATE_LIMIT_PER_MINUTE} AI parse requests per minute.`,
-        code: 'RATE_LIMIT_MINUTE',
+        error: 'Too many concurrent AI parse requests in flight. Please wait and retry.',
+        code: 'CONCURRENCY_LIMIT',
       },
     };
   }
 
-  const { startOfTodayIstUtc, startOfTomorrowIstUtc } = computeIstDayBoundsUtc(
-    todayIst,
-    tomorrowIst,
-  );
-  const { count: dayCount, error: dayCountError } = await supabase
-    .from('ai_parse_logs')
-    .select('id', { count: 'exact', head: true })
-    .eq('created_by', user.id)
-    .gte('created_at', startOfTodayIstUtc)
-    .lt('created_at', startOfTomorrowIstUtc);
-
-  if (dayCountError) {
-    return {
-      status: 500,
-      body: { error: 'Failed to evaluate daily AI parse rate limit.' },
-    };
-  }
-
-  if ((dayCount ?? 0) >= AI_RATE_LIMIT_PER_DAY) {
-    return {
-      status: 429,
-      body: {
-        error: `Daily rate limit exceeded: maximum ${AI_RATE_LIMIT_PER_DAY} AI parse requests per IST day.`,
-        code: 'RATE_LIMIT_DAY',
-      },
-    };
-  }
-
-  // 4. Voice Mode Security & Storage Download
-  let audioBase64: string | undefined;
-  let validatedAudioPath: string | null = null;
-
-  if (payload.input_mode === 'voice') {
-    const audioPath = payload.audio_storage_path;
-    if (!audioPath) {
-      return {
-        status: 400,
-        body: { error: 'audio_storage_path is required when input_mode is voice.' },
-      };
-    }
-
-    const ownerPathRegex = new RegExp(
-      `^${escapeRegExp(user.id.toLowerCase())}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.m4a$`,
-    );
-    if (audioPath.includes('..') || !ownerPathRegex.test(audioPath)) {
-      return {
-        status: 403,
-        body: { error: 'Forbidden: audio_storage_path must belong to the authenticated user.' },
-      };
-    }
-
-    const { data: audioBlob, error: downloadError } = await supabase.storage
-      .from(VOICE_NOTES_BUCKET)
-      .download(audioPath);
-
-    if (downloadError || !audioBlob) {
-      if (isStorageNotFoundError(downloadError)) {
+  try {
+    if (process.env.NODE_ENV !== 'test' || enableBurstLimiterInTest) {
+      const burstCheck = parseEntryBurstLimiter.check(user.id);
+      if (!burstCheck.allowed) {
         return {
-          status: 422,
+          status: 429,
+          headers: { 'Retry-After': String(burstCheck.retryAfterSec) },
           body: {
-            error: 'Voice note storage object not found. Re-upload audio and retry.',
-            code: STORAGE_OBJECT_NOT_FOUND,
+            error: `Rate limit exceeded: maximum ${AI_RATE_LIMIT_PER_MINUTE} AI parse requests per minute.`,
+            code: 'RATE_LIMIT_MINUTE',
           },
         };
       }
+    }
+
+    // 3. DB-Backed Rate Limits (rolling 60s + current IST calendar day, counting ALL statuses)
+    const oneMinuteAgoIso = new Date(now.getTime() - RATE_LIMIT_MINUTE_WINDOW_MS).toISOString();
+    const { count: minuteCount, error: minuteCountError } = await supabase
+      .from('ai_parse_logs')
+      .select('id', { count: 'exact', head: true })
+      .eq('created_by', user.id)
+      .gte('created_at', oneMinuteAgoIso);
+
+    if (minuteCountError) {
       return {
-        status: 502,
-        body: { error: 'Failed to download voice note from storage.' },
+        status: 500,
+        body: { error: 'Failed to evaluate per-minute AI parse rate limit.' },
       };
     }
 
-    const audioBytes = new Uint8Array(await audioBlob.arrayBuffer());
-    if (audioBytes.byteLength === 0) {
+    if ((minuteCount ?? 0) >= AI_RATE_LIMIT_PER_MINUTE) {
       return {
-        status: 400,
-        body: { error: 'Voice note file is empty.' },
-      };
-    }
-
-    if (audioBytes.byteLength > MAX_VOICE_BYTES) {
-      return {
-        status: 413,
-        body: { error: 'Voice note exceeds the 2 MB maximum size limit.' },
-      };
-    }
-
-    if (!hasMp4FtypMagicBytes(audioBytes)) {
-      return {
-        status: 400,
-        body: { error: 'Invalid audio file: missing MP4/M4A ftyp header.' },
-      };
-    }
-
-    audioBase64 = Buffer.from(audioBytes).toString('base64');
-    validatedAudioPath = audioPath;
-  }
-
-  // 5. Fetch zero-PII flat numbers and active categories via caller RLS client
-  const [flatsResult, categoriesResult] = await Promise.all([
-    supabase
-      .from('flats')
-      .select('flat_number')
-      .order('sort_order', { ascending: true })
-      .returns<FlatNumberRow[]>(),
-    supabase
-      .from('categories')
-      .select('slug, kind')
-      .eq('is_active', true)
-      .neq('slug', SYSTEM_CATEGORY_SLUGS.MAINTENANCE_REFUND)
-      .order('sort_order', { ascending: true })
-      .returns<ActiveCategoryRow[]>(),
-  ]);
-
-  if (flatsResult.error) {
-    return {
-      status: 500,
-      body: { error: 'Failed to load flat catalog for AI parsing.' },
-    };
-  }
-
-  if (categoriesResult.error) {
-    return {
-      status: 500,
-      body: { error: 'Failed to load active category catalog for AI parsing.' },
-    };
-  }
-
-  const flatNumbers: string[] = (flatsResult.data ?? []).map((row) => row.flat_number);
-  const activeCategories: GeminiCategoryCatalogItem[] = (categoriesResult.data ?? []).map(
-    (row) => ({
-      slug: row.slug,
-      kind: row.kind,
-    }),
-  );
-
-  // 6. Invoke Gemini Flash with strictly zero-PII context
-  let geminiContext: GeminiParseContext;
-  if (payload.input_mode === 'voice') {
-    if (!audioBase64) {
-      return {
-        status: 400,
-        body: { error: 'audio_storage_path is required when input_mode is voice.' },
-      };
-    }
-    geminiContext = {
-      inputMode: 'voice',
-      audioBase64,
-      audioMimeType: 'audio/mp4',
-      referenceDateIst: clampedReferenceDate,
-      referenceWeekdayIst,
-      openingBalanceDate,
-      todayIst,
-      flatNumbers,
-      activeCategories,
-    };
-  } else {
-    const rawTextInput = payload.raw_text_input;
-    if (!rawTextInput) {
-      return {
-        status: 400,
-        body: { error: 'raw_text_input is required when input_mode is text.' },
-      };
-    }
-    geminiContext = {
-      inputMode: 'text',
-      rawTextInput,
-      referenceDateIst: clampedReferenceDate,
-      referenceWeekdayIst,
-      openingBalanceDate,
-      todayIst,
-      flatNumbers,
-      activeCategories,
-    };
-  }
-
-  let geminiResult: Awaited<ReturnType<typeof parseWithGeminiFlash>>;
-  try {
-    geminiResult = await parseWithGeminiFlash(geminiContext);
-  } catch (err) {
-    const isGeminiError = err instanceof GeminiParseError;
-    const responseStatus: 502 | 504 = isGeminiError && err.statusCode === 504 ? 504 : 502;
-    const modelName = isGeminiError ? err.modelName : null;
-    const latencyMs = isGeminiError ? err.latencyMs : null;
-    const errorMessage =
-      err instanceof Error ? err.message : 'Unexpected error while parsing entry with Gemini.';
-
-    try {
-      await createAiParseLogViaServiceRole({
-        p_created_by: user.id,
-        p_client_request_id: payload.client_request_id,
-        p_input_mode: payload.input_mode,
-        p_status: 'failed',
-        p_parsed_entry_count: 0,
-        p_audio_storage_path: validatedAudioPath,
-        p_raw_text_input: payload.input_mode === 'text' ? (payload.raw_text_input ?? null) : null,
-        p_transcript: null,
-        p_raw_ai_response: null,
-        p_model_name: modelName,
-        p_latency_ms: latencyMs,
-        p_error_message: errorMessage.slice(0, 1000),
-      });
-    } catch (persistErr) {
-      console.error('Failed to persist failed ai_parse_log:', persistErr);
-    }
-
-    return {
-      status: responseStatus,
-      body: {
-        error:
-          responseStatus === 504
-            ? 'AI parsing timed out. Please retry.'
-            : 'AI parsing service failed. Please retry.',
-      },
-    };
-  }
-
-  let savedLog: Awaited<ReturnType<typeof createAiParseLogViaServiceRole>>;
-  try {
-    savedLog = await createAiParseLogViaServiceRole({
-      p_created_by: user.id,
-      p_client_request_id: payload.client_request_id,
-      p_input_mode: payload.input_mode,
-      p_status: 'parsed',
-      p_parsed_entry_count: geminiResult.entries.length,
-      p_audio_storage_path: validatedAudioPath,
-      p_raw_text_input: payload.input_mode === 'text' ? (payload.raw_text_input ?? null) : null,
-      p_transcript: geminiResult.transcript,
-      p_raw_ai_response: {
-        entries: geminiResult.entries,
-        parse_warnings: geminiResult.parse_warnings,
-        raw: geminiResult.raw_ai_response,
-      },
-      p_model_name: geminiResult.model_name,
-      p_latency_ms: geminiResult.latency_ms,
-      p_error_message: null,
-    });
-  } catch (persistErr) {
-    if (extractErrorCode(persistErr) === '23505') {
-      return {
-        status: 409,
+        status: 429,
+        headers: { 'Retry-After': '60' },
         body: {
-          error:
-            'Conflict: duplicate parse request or voice note is already associated with an active parse log.',
-          code: 'PARSE_LOG_CONFLICT',
+          error: `Rate limit exceeded: maximum ${AI_RATE_LIMIT_PER_MINUTE} AI parse requests per minute.`,
+          code: 'RATE_LIMIT_MINUTE',
         },
       };
     }
 
-    console.error('Failed to persist parsed ai_parse_log:', persistErr);
-    return {
-      status: 500,
-      body: { error: 'Failed to persist AI parse log.' },
+    const { startOfTodayIstUtc, startOfTomorrowIstUtc } = computeIstDayBoundsUtc(
+      todayIst,
+      tomorrowIst,
+    );
+    const { count: dayCount, error: dayCountError } = await supabase
+      .from('ai_parse_logs')
+      .select('id', { count: 'exact', head: true })
+      .eq('created_by', user.id)
+      .gte('created_at', startOfTodayIstUtc)
+      .lt('created_at', startOfTomorrowIstUtc);
+
+    if (dayCountError) {
+      return {
+        status: 500,
+        body: { error: 'Failed to evaluate daily AI parse rate limit.' },
+      };
+    }
+
+    if ((dayCount ?? 0) >= AI_RATE_LIMIT_PER_DAY) {
+      return {
+        status: 429,
+        body: {
+          error: `Daily rate limit exceeded: maximum ${AI_RATE_LIMIT_PER_DAY} AI parse requests per IST day.`,
+          code: 'RATE_LIMIT_DAY',
+        },
+      };
+    }
+
+    // 4. Voice Mode Security & Storage Download
+    let audioBase64: string | undefined;
+    let validatedAudioPath: string | null = null;
+
+    if (payload.input_mode === 'voice') {
+      const audioPath = payload.audio_storage_path;
+      if (!audioPath) {
+        return {
+          status: 400,
+          body: { error: 'audio_storage_path is required when input_mode is voice.' },
+        };
+      }
+
+      const ownerPathRegex = new RegExp(
+        `^${escapeRegExp(user.id.toLowerCase())}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.m4a$`,
+      );
+      if (audioPath.includes('..') || !ownerPathRegex.test(audioPath)) {
+        return {
+          status: 403,
+          body: { error: 'Forbidden: audio_storage_path must belong to the authenticated user.' },
+        };
+      }
+
+      const { data: audioBlob, error: downloadError } = await supabase.storage
+        .from(VOICE_NOTES_BUCKET)
+        .download(audioPath);
+
+      if (downloadError || !audioBlob) {
+        if (isStorageNotFoundError(downloadError)) {
+          return {
+            status: 422,
+            body: {
+              error: 'Voice note storage object not found. Re-upload audio and retry.',
+              code: STORAGE_OBJECT_NOT_FOUND,
+            },
+          };
+        }
+        return {
+          status: 502,
+          body: { error: 'Failed to download voice note from storage.' },
+        };
+      }
+
+      const audioBytes = new Uint8Array(await audioBlob.arrayBuffer());
+      if (audioBytes.byteLength === 0) {
+        return {
+          status: 400,
+          body: { error: 'Voice note file is empty.' },
+        };
+      }
+
+      if (audioBytes.byteLength > MAX_VOICE_BYTES) {
+        return {
+          status: 413,
+          body: { error: 'Voice note exceeds the 2 MB maximum size limit.' },
+        };
+      }
+
+      if (!hasMp4FtypMagicBytes(audioBytes)) {
+        return {
+          status: 400,
+          body: { error: 'Invalid audio file: missing MP4/M4A ftyp header.' },
+        };
+      }
+
+      audioBase64 = Buffer.from(audioBytes).toString('base64');
+      validatedAudioPath = audioPath;
+    }
+
+    // 5. Fetch zero-PII flat numbers and active categories via caller RLS client
+    const [flatsResult, categoriesResult] = await Promise.all([
+      supabase
+        .from('flats')
+        .select('flat_number')
+        .order('sort_order', { ascending: true })
+        .returns<FlatNumberRow[]>(),
+      supabase
+        .from('categories')
+        .select('slug, kind')
+        .eq('is_active', true)
+        .neq('slug', SYSTEM_CATEGORY_SLUGS.MAINTENANCE_REFUND)
+        .order('sort_order', { ascending: true })
+        .returns<ActiveCategoryRow[]>(),
+    ]);
+
+    if (flatsResult.error) {
+      return {
+        status: 500,
+        body: { error: 'Failed to load flat catalog for AI parsing.' },
+      };
+    }
+
+    if (categoriesResult.error) {
+      return {
+        status: 500,
+        body: { error: 'Failed to load active category catalog for AI parsing.' },
+      };
+    }
+
+    const flatNumbers: string[] = (flatsResult.data ?? []).map((row) => row.flat_number);
+    const activeCategories: GeminiCategoryCatalogItem[] = (categoriesResult.data ?? []).map(
+      (row) => ({
+        slug: row.slug,
+        kind: row.kind,
+      }),
+    );
+
+    // 6. Invoke Gemini Flash with strictly zero-PII context
+    let geminiContext: GeminiParseContext;
+    if (payload.input_mode === 'voice') {
+      if (!audioBase64) {
+        return {
+          status: 400,
+          body: { error: 'audio_storage_path is required when input_mode is voice.' },
+        };
+      }
+      geminiContext = {
+        inputMode: 'voice',
+        audioBase64,
+        audioMimeType: 'audio/mp4',
+        referenceDateIst: clampedReferenceDate,
+        referenceWeekdayIst,
+        openingBalanceDate,
+        todayIst,
+        flatNumbers,
+        activeCategories,
+      };
+    } else {
+      const rawTextInput = payload.raw_text_input;
+      if (!rawTextInput) {
+        return {
+          status: 400,
+          body: { error: 'raw_text_input is required when input_mode is text.' },
+        };
+      }
+      geminiContext = {
+        inputMode: 'text',
+        rawTextInput,
+        referenceDateIst: clampedReferenceDate,
+        referenceWeekdayIst,
+        openingBalanceDate,
+        todayIst,
+        flatNumbers,
+        activeCategories,
+      };
+    }
+
+    let geminiResult: Awaited<ReturnType<typeof parseWithGeminiFlash>>;
+    try {
+      geminiResult = await parseWithGeminiFlash(geminiContext);
+    } catch (err) {
+      const isGeminiError = err instanceof GeminiParseError;
+      const responseStatus: 502 | 504 = isGeminiError && err.statusCode === 504 ? 504 : 502;
+      const modelName = isGeminiError ? err.modelName : null;
+      const latencyMs = isGeminiError ? err.latencyMs : null;
+      const errorMessage =
+        err instanceof Error ? err.message : 'Unexpected error while parsing entry with Gemini.';
+
+      try {
+        await createAiParseLogViaServiceRole({
+          p_created_by: user.id,
+          p_client_request_id: payload.client_request_id,
+          p_input_mode: payload.input_mode,
+          p_status: 'failed',
+          p_parsed_entry_count: 0,
+          p_audio_storage_path: validatedAudioPath,
+          p_raw_text_input: payload.input_mode === 'text' ? (payload.raw_text_input ?? null) : null,
+          p_transcript: null,
+          p_raw_ai_response: null,
+          p_model_name: modelName,
+          p_latency_ms: latencyMs,
+          p_error_message: errorMessage.slice(0, 1000),
+        });
+      } catch (persistErr) {
+        console.error('Failed to persist failed ai_parse_log:', persistErr);
+      }
+
+      return {
+        status: responseStatus,
+        body: {
+          error:
+            responseStatus === 504
+              ? 'AI parsing timed out. Please retry.'
+              : 'AI parsing service failed. Please retry.',
+        },
+      };
+    }
+
+    let savedLog: Awaited<ReturnType<typeof createAiParseLogViaServiceRole>>;
+    try {
+      savedLog = await createAiParseLogViaServiceRole({
+        p_created_by: user.id,
+        p_client_request_id: payload.client_request_id,
+        p_input_mode: payload.input_mode,
+        p_status: 'parsed',
+        p_parsed_entry_count: geminiResult.entries.length,
+        p_audio_storage_path: validatedAudioPath,
+        p_raw_text_input: payload.input_mode === 'text' ? (payload.raw_text_input ?? null) : null,
+        p_transcript: geminiResult.transcript,
+        p_raw_ai_response: {
+          entries: geminiResult.entries,
+          parse_warnings: geminiResult.parse_warnings,
+          raw: geminiResult.raw_ai_response,
+        },
+        p_model_name: geminiResult.model_name,
+        p_latency_ms: geminiResult.latency_ms,
+        p_error_message: null,
+      });
+    } catch (persistErr) {
+      if (extractErrorCode(persistErr) === '23505') {
+        return {
+          status: 409,
+          body: {
+            error:
+              'Conflict: duplicate parse request or voice note is already associated with an active parse log.',
+            code: 'PARSE_LOG_CONFLICT',
+          },
+        };
+      }
+
+      console.error('Failed to persist parsed ai_parse_log:', persistErr);
+      return {
+        status: 500,
+        body: { error: 'Failed to persist AI parse log.' },
+      };
+    }
+
+    const responseBody: ParseEntryResponseDto = {
+      ai_parse_log_id: savedLog.id,
+      transcript: geminiResult.transcript,
+      parse_warnings: geminiResult.parse_warnings,
+      entries: geminiResult.entries,
+      confirmed_entry_indices: [],
+      skipped_entry_indices: [],
     };
-  }
 
-  const responseBody: ParseEntryResponseDto = {
-    ai_parse_log_id: savedLog.id,
-    transcript: geminiResult.transcript,
-    parse_warnings: geminiResult.parse_warnings,
-    entries: geminiResult.entries,
-    confirmed_entry_indices: [],
-    skipped_entry_indices: [],
-  };
+    const validatedResponse = ParseEntryResponseSchema.safeParse(responseBody);
+    if (!validatedResponse.success) {
+      return {
+        status: 500,
+        body: { error: 'Parsed AI response failed schema validation.' },
+      };
+    }
 
-  const validatedResponse = ParseEntryResponseSchema.safeParse(responseBody);
-  if (!validatedResponse.success) {
     return {
-      status: 500,
-      body: { error: 'Parsed AI response failed schema validation.' },
+      status: 200,
+      body: validatedResponse.data,
     };
+  } finally {
+    releaseConcurrency();
   }
-
-  return {
-    status: 200,
-    body: validatedResponse.data,
-  };
 }

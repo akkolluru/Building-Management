@@ -1,9 +1,27 @@
 import { type UserRow, UuidSchema } from '@repo/shared';
 import { z } from 'zod';
-import { jsonNoStore, requireApiRole } from '@/lib/api-auth';
+import {
+  createSlidingWindowRateLimiter,
+  jsonNoStore,
+  readJsonWithByteLimit,
+  requireApiRole,
+} from '@/lib/api-auth';
 import { adminRevokeGlobalSignOut } from '@/lib/supabase/service-role';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 15;
+
+const MAX_REVOKE_USER_BODY_BYTES = 4 * 1024;
+const revokeUserRateLimiter = createSlidingWindowRateLimiter({
+  maxRequests: 10,
+  windowMs: 60_000,
+  maxKeys: 1_000,
+});
+
+/** Resets the in-memory admin revoke-user rate limiter between unit tests. */
+export function resetRevokeUserRateLimitForTest(): void {
+  revokeUserRateLimiter.reset();
+}
 
 const RevokeUserRequestSchema = z.object({
   target_user_id: UuidSchema,
@@ -69,14 +87,12 @@ export async function POST(request: Request) {
     return auth.response;
   }
 
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return jsonNoStore({ error: 'Invalid JSON request body.' }, { status: 400 });
+  const bodyResult = await readJsonWithByteLimit(request, MAX_REVOKE_USER_BODY_BYTES);
+  if (!bodyResult.ok) {
+    return bodyResult.response;
   }
 
-  const parsedBody = RevokeUserRequestSchema.safeParse(rawBody);
+  const parsedBody = RevokeUserRequestSchema.safeParse(bodyResult.data);
   if (!parsedBody.success) {
     return jsonNoStore(
       {
@@ -87,6 +103,14 @@ export async function POST(request: Request) {
         })),
       },
       { status: 400 },
+    );
+  }
+
+  const rateLimit = revokeUserRateLimiter.check(auth.user.id);
+  if (!rateLimit.allowed) {
+    return jsonNoStore(
+      { error: 'Rate limit exceeded: too many user revocation requests. Please retry later.' },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } },
     );
   }
 

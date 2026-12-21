@@ -5,9 +5,25 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { getPublicSupabaseEnv } from '@/lib/env';
 
-/** Fetch wrapper enforcing `cache: 'no-store'` on all Supabase API and Auth requests. */
+const DEFAULT_SUPABASE_FETCH_TIMEOUT_MS = 10_000;
+
+/**
+ * Fetch wrapper enforcing `cache: 'no-store'` and a bounded timeout on all Supabase API and Auth requests.
+ */
 export const noStoreFetch: typeof fetch = (input, init) => {
-  const requestInit: RequestInit = init ? { ...init, cache: 'no-store' } : { cache: 'no-store' };
+  const timeoutSignal = AbortSignal.timeout(DEFAULT_SUPABASE_FETCH_TIMEOUT_MS);
+  let signal: AbortSignal = timeoutSignal;
+
+  if (init?.signal) {
+    signal =
+      typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([init.signal, timeoutSignal])
+        : init.signal;
+  }
+
+  const requestInit: RequestInit = init
+    ? { ...init, cache: 'no-store', signal }
+    : { cache: 'no-store', signal };
   return fetch(input, requestInit);
 };
 

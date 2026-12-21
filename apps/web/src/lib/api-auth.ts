@@ -10,6 +10,234 @@ import { createCallerBearerClient, createServerCookieClient } from '@/lib/supaba
 const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const BEARER_HEADER_REGEX = /^Bearer\s+(\S+)$/i;
 const INVALID_HOST_CHARS_REGEX = /[\\@/?#\s]/;
+const NUMERIC_CONTENT_LENGTH_REGEX = /^\d+$/;
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+export type ReadJsonWithByteLimitResult<T = unknown> =
+  { ok: true; data: T } | { ok: false; response: NextResponse };
+
+export interface SlidingWindowRateLimiterOptions {
+  maxRequests: number;
+  windowMs: number;
+  maxKeys?: number;
+}
+
+export interface SlidingWindowRateLimiter {
+  check(key: string): { allowed: boolean; retryAfterSec: number };
+  reset(): void;
+}
+
+export interface ConcurrencyGate {
+  tryAcquire(key: string): (() => void) | null;
+  reset(): void;
+}
+
+/**
+ * Reads and parses a JSON request body while strictly enforcing a maximum byte limit.
+ * Checks `Content-Length` first and also enforces a streaming byte counter before `JSON.parse`.
+ */
+export async function readJsonWithByteLimit<T = unknown>(
+  request: Request,
+  maxBytes: number,
+): Promise<ReadJsonWithByteLimitResult<T>> {
+  const limit = Math.max(0, Math.floor(maxBytes));
+  const rawContentLength = request.headers.get('content-length')?.trim();
+
+  if (rawContentLength && NUMERIC_CONTENT_LENGTH_REGEX.test(rawContentLength)) {
+    const declaredBytes = Number(rawContentLength);
+    if (Number.isFinite(declaredBytes) && declaredBytes > limit) {
+      return {
+        ok: false,
+        response: jsonNoStore({ error: 'Request body too large.' }, { status: 413 }),
+      };
+    }
+  }
+
+  let bodyText: string;
+  try {
+    if (request.body) {
+      const reader = request.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > limit) {
+            await reader.cancel().catch(() => undefined);
+            return {
+              ok: false,
+              response: jsonNoStore({ error: 'Request body too large.' }, { status: 413 }),
+            };
+          }
+          chunks.push(value);
+        }
+      }
+
+      const combined = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      bodyText = new TextDecoder('utf-8').decode(combined);
+    } else {
+      bodyText = await request.text();
+      if (Buffer.byteLength(bodyText, 'utf8') > limit) {
+        return {
+          ok: false,
+          response: jsonNoStore({ error: 'Request body too large.' }, { status: 413 }),
+        };
+      }
+    }
+  } catch {
+    return {
+      ok: false,
+      response: jsonNoStore({ error: 'Invalid JSON request body.' }, { status: 400 }),
+    };
+  }
+
+  try {
+    const data = JSON.parse(bodyText) as T;
+    return { ok: true, data };
+  } catch {
+    return {
+      ok: false,
+      response: jsonNoStore({ error: 'Invalid JSON request body.' }, { status: 400 }),
+    };
+  }
+}
+
+/**
+ * In-memory sliding-window rate limiter with a bounded key table to prevent memory exhaustion.
+ */
+export function createSlidingWindowRateLimiter(
+  options: SlidingWindowRateLimiterOptions,
+): SlidingWindowRateLimiter {
+  const maxRequests = Math.max(1, Math.floor(options.maxRequests));
+  const windowMs = Math.max(1, Math.floor(options.windowMs));
+  const maxKeys = Math.max(1, Math.floor(options.maxKeys ?? 10_000));
+  const hitsByKey = new Map<string, number[]>();
+
+  function evictIfNeeded(now: number): void {
+    if (hitsByKey.size < maxKeys) {
+      return;
+    }
+
+    const cutoff = now - windowMs;
+    for (const [k, timestamps] of hitsByKey.entries()) {
+      const latest = timestamps[timestamps.length - 1];
+      if (latest === undefined || latest <= cutoff) {
+        hitsByKey.delete(k);
+      }
+    }
+
+    while (hitsByKey.size >= maxKeys) {
+      const oldestKey = hitsByKey.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      hitsByKey.delete(oldestKey);
+    }
+  }
+
+  return {
+    check(key: string): { allowed: boolean; retryAfterSec: number } {
+      const now = Date.now();
+      const cutoff = now - windowMs;
+      const existing = hitsByKey.get(key);
+      const active = existing ? existing.filter((ts) => ts > cutoff) : [];
+
+      if (active.length >= maxRequests) {
+        hitsByKey.delete(key);
+        hitsByKey.set(key, active);
+        const oldestTs = active[0] ?? now;
+        const retryAfterMs = Math.max(1_000, oldestTs + windowMs - now);
+        return {
+          allowed: false,
+          retryAfterSec: Math.max(1, Math.ceil(retryAfterMs / 1_000)),
+        };
+      }
+
+      if (!hitsByKey.has(key)) {
+        evictIfNeeded(now);
+      } else {
+        hitsByKey.delete(key);
+      }
+
+      active.push(now);
+      hitsByKey.set(key, active);
+      return { allowed: true, retryAfterSec: 0 };
+    },
+
+    reset(): void {
+      hitsByKey.clear();
+    },
+  };
+}
+
+/**
+ * In-memory per-key concurrency gate that bounds simultaneous in-flight operations.
+ */
+export function createConcurrencyGate(maxConcurrentPerKey: number): ConcurrencyGate {
+  const limit = Math.max(1, Math.floor(maxConcurrentPerKey));
+  const activeByKey = new Map<string, number>();
+
+  return {
+    tryAcquire(key: string): (() => void) | null {
+      const current = activeByKey.get(key) ?? 0;
+      if (current >= limit) {
+        return null;
+      }
+
+      activeByKey.set(key, current + 1);
+      let released = false;
+
+      return () => {
+        if (released) {
+          return;
+        }
+        released = true;
+        const remaining = (activeByKey.get(key) ?? 1) - 1;
+        if (remaining <= 0) {
+          activeByKey.delete(key);
+        } else {
+          activeByKey.set(key, remaining);
+        }
+      };
+    },
+
+    reset(): void {
+      activeByKey.clear();
+    },
+  };
+}
+
+function parseHostnameFromEnv(rawValue: string | undefined): string | null {
+  const trimmed = rawValue?.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  try {
+    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withScheme);
+    return parsed.hostname ? parsed.hostname.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+function isLoopbackHostname(hostname: string | undefined | null): boolean {
+  if (!hostname) {
+    return false;
+  }
+  return LOOPBACK_HOSTNAMES.has(hostname.toLowerCase());
+}
 
 export type ApiAuthenticatedUser = Pick<
   UserRow,
@@ -108,6 +336,37 @@ export function resolveExpectedOrigin(request: Request): string | null {
     ) {
       return null;
     }
+
+    if (rawForwardedHost !== null) {
+      const forwardedHostname = parsed.hostname.toLowerCase();
+      const allowedHostnames = new Set<string>(LOOPBACK_HOSTNAMES);
+
+      if (fallbackUrl?.hostname) {
+        allowedHostnames.add(fallbackUrl.hostname.toLowerCase());
+      }
+
+      const appOriginHost = parseHostnameFromEnv(process.env.APP_ORIGIN);
+      if (appOriginHost) {
+        allowedHostnames.add(appOriginHost);
+      }
+
+      const vercelHost = parseHostnameFromEnv(process.env.VERCEL_URL);
+      if (vercelHost) {
+        allowedHostnames.add(vercelHost);
+      }
+
+      const hasConfiguredOriginEnv = Boolean(appOriginHost || vercelHost);
+      const isTrustedDevProxyFallback =
+        process.env.NODE_ENV !== 'production' &&
+        !hasConfiguredOriginEnv &&
+        rawHostHeader === null &&
+        isLoopbackHostname(fallbackUrl?.hostname);
+
+      if (!allowedHostnames.has(forwardedHostname) && !isTrustedDevProxyFallback) {
+        return null;
+      }
+    }
+
     return parsed.origin;
   } catch {
     return null;
