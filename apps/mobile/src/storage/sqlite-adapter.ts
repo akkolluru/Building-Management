@@ -355,6 +355,31 @@ export class InMemorySqliteExecutor implements SqliteExecutor {
       return { changes: 1, lastInsertRowId: 0 };
     }
 
+    // pending_drafts crash recovery for stuck in-flight rows
+    if (
+      sql ===
+      "UPDATE pending_drafts SET status = CASE WHEN ai_parse_log_id IS NULL THEN 'captured_offline' ELSE 'parse_failed' END, updated_at_iso = ? WHERE status IN ('uploading', 'parsing', 'submitting')"
+    ) {
+      this.assertTableExists('pending_drafts');
+      const updatedAtIso = asString(params[0], 'updated_at_iso');
+      let changes = 0;
+      for (const [id, existing] of this.pendingDrafts.entries()) {
+        if (
+          existing.status === 'uploading' ||
+          existing.status === 'parsing' ||
+          existing.status === 'submitting'
+        ) {
+          this.pendingDrafts.set(id, {
+            ...existing,
+            status: existing.ai_parse_log_id === null ? 'captured_offline' : 'parse_failed',
+            updated_at_iso: updatedAtIso,
+          });
+          changes += 1;
+        }
+      }
+      return { changes, lastInsertRowId: 0 };
+    }
+
     // pending_drafts delete by id + user
     if (sql === 'DELETE FROM pending_drafts WHERE user_id = ? AND id = ?') {
       this.assertTableExists('pending_drafts');
