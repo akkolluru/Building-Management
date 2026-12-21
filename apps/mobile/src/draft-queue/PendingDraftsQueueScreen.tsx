@@ -467,6 +467,7 @@ export function PendingDraftsQueueScreen({
   const [discardingDraftId, setDiscardingDraftId] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const isSyncingRef = useRef(false);
   const defaultSharePortRef = useRef<SharePort | null>(null);
   if (defaultSharePortRef.current === null) {
     defaultSharePortRef.current = new ReactNativeSharePort();
@@ -481,9 +482,10 @@ export function PendingDraftsQueueScreen({
 
   const runSyncForDrafts = useCallback(
     async (draftsToSync: readonly PendingDraftRecord[]) => {
-      if (isSyncing) {
+      if (isSyncingRef.current) {
         return;
       }
+      isSyncingRef.current = true;
       const controller = new AbortController();
       abortControllerRef.current = controller;
       setIsSyncing(true);
@@ -508,11 +510,12 @@ export function PendingDraftsQueueScreen({
         setActionError(message);
       } finally {
         abortControllerRef.current = null;
+        isSyncingRef.current = false;
         setIsSyncing(false);
         setSyncProgress(null);
       }
     },
-    [isOnline, isSyncing, onSyncCompleted, syncSingleDraft],
+    [isOnline, onSyncCompleted, syncSingleDraft],
   );
 
   const handleSyncPendingDrafts = useCallback(() => {
