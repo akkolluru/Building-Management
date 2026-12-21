@@ -18,6 +18,11 @@ export * from './update/index.js';
 export * from './transactions/index.js';
 export * from './receipts/index.js';
 export * from './undo/index.js';
+export * from './voice/index.js';
+export type { UuidGenerator } from './receipts/index.js';
+export * from './ai-parse/index.js';
+export * from './ai-preview/index.js';
+export * from './draft-queue/index.js';
 export {
   canShowCollectShortcut,
   COLLECT_BUTTON_LABEL,

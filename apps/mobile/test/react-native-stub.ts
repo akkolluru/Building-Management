@@ -47,3 +47,21 @@ export const Linking = {
   openURL: async () => {},
   canOpenURL: async () => true,
 };
+
+export const Share = {
+  share: async () => ({ action: 'sharedAction' as const }),
+  sharedAction: 'sharedAction' as const,
+  dismissedAction: 'dismissedAction' as const,
+};
+
+export const AppState = {
+  currentState: 'active' as const,
+  addEventListener: (_event: string, _handler: (state: string) => void) => ({
+    remove: () => {},
+  }),
+};
+
+export const Vibration = {
+  vibrate: () => {},
+  cancel: () => {},
+};

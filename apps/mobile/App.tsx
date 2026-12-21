@@ -8,7 +8,7 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js';
 import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -27,9 +27,13 @@ import {
   createNativeGoogleSignInPort,
   createSupabaseAttachReceiptRpcClient,
   createSupabaseReceiptStoragePort,
+  createSupabaseVoiceStoragePort,
   DocumentFileStore,
   executeQuickUndo,
   executeWithReceiptSelfHeal,
+  ExpoAudioFileCopierPort,
+  ExpoAudioPlayerPort,
+  ExpoAudioRecorderPort,
   ExpoFileDownloaderPort,
   ExpoFileSystemPort,
   ExpoImageManipulatorPort,
@@ -59,14 +63,18 @@ import {
   SeniorCard,
   SignInScreen,
   SPACING,
+  type SupabaseAiPreviewRpcClient,
   type SupabaseReadClient,
   type SupabaseReceiptStoragePort,
   type SupabaseTransactionClient,
   type SupabaseUndoFlagClient,
+  type SupabaseVoiceStoragePort,
+  type TransactionCreatorPort,
   type TransactionEditorInitialValues,
   type TransactionEditorSubmitPayload,
   TransactionRepository,
-  TreasurerManualEntryScreen,
+  TreasurerRecordFlowScreen,
+  type TreasurerRecordViewMode,
   TYPOGRAPHY,
   UndoReasonModal,
   UpdateBanner,
@@ -86,12 +94,18 @@ interface MobileRuntimeServices {
   storage: MobileStorageService;
   fileStore: DocumentFileStore;
   fileSystem: ExpoFileSystemPort;
+  draftsRepo: PendingDraftsRepository;
   authController: AuthController;
   readRepository: MobileReadRepository;
   transactionRepository: TransactionRepository;
   receiptStorage: SupabaseReceiptStoragePort;
+  voiceStorage: SupabaseVoiceStoragePort;
+  previewRpcClient: SupabaseAiPreviewRpcClient;
   attachReceiptRpc: AttachReceiptRpcClient;
   undoFlagClient: SupabaseUndoFlagClient;
+  audioRecorder: ExpoAudioRecorderPort;
+  audioCopier: ExpoAudioFileCopierPort;
+  audioPlayer: ExpoAudioPlayerPort;
   imagePicker: ExpoImagePickerPort;
   imageManipulator: ExpoImageManipulatorPort;
   fileDownloader: ExpoFileDownloaderPort;
@@ -219,14 +233,16 @@ function ConfigErrorScreen({ message }: { message: string }) {
 }
 
 interface AuthenticatedShellProps {
+  config: MobileRuntimeConfig;
   services: MobileRuntimeServices;
   role: ActiveUserRole;
   isOnline: boolean;
 }
 
-function AuthenticatedShell({ services, role, isOnline }: AuthenticatedShellProps) {
-  const { profile, signOut } = useAuth();
+function AuthenticatedShell({ config, services, role, isOnline }: AuthenticatedShellProps) {
+  const { profile, accessToken, signOut } = useAuth();
   const [activeTab, setActiveTab] = useState<MobileTabId>('balances');
+  const [recordInitialMode, setRecordInitialMode] = useState<TreasurerRecordViewMode>('home');
   const [prefillValues, setPrefillValues] = useState<TransactionEditorInitialValues | undefined>(
     undefined,
   );
@@ -360,6 +376,7 @@ function AuthenticatedShell({ services, role, isOnline }: AuthenticatedShellProp
         });
         setDraftReceipt(null);
         setReceiptPickerError(null);
+        setRecordInitialMode('manual');
         setRecordFormKey((prev) => prev + 1);
         setActiveTab('record');
       } catch {
@@ -418,6 +435,53 @@ function AuthenticatedShell({ services, role, isOnline }: AuthenticatedShellProp
       });
       return outcome.result;
     },
+    [draftReceipt, profile, services.receiptStorage, services.transactionRepository],
+  );
+
+  const previewTransactionCreator = useMemo<TransactionCreatorPort>(
+    () => ({
+      createTransaction: async (input) => {
+        if (profile === null) {
+          throw new Error('User profile is unavailable.');
+        }
+
+        if (draftReceipt === null) {
+          return services.transactionRepository.createTransaction(input);
+        }
+
+        const outcome = await executeWithReceiptSelfHeal({
+          initialUploadedPath: draftReceipt.uploadedStoragePath,
+          localFileUri: draftReceipt.uri,
+          uploadFresh: async (localUri) => {
+            const uploaded = await uploadReceiptPhoto({
+              storage: services.receiptStorage,
+              userId: profile.user_id,
+              localFileUri: localUri,
+            });
+            return uploaded.storagePath;
+          },
+          persistUploadedPath: (storagePath) => {
+            setDraftReceipt((prev) =>
+              prev !== null ? { ...prev, uploadedStoragePath: storagePath } : null,
+            );
+          },
+          clearUploadedPath: () => {
+            setDraftReceipt((prev) =>
+              prev !== null ? { ...prev, uploadedStoragePath: null } : null,
+            );
+          },
+          submitWithPath: async (receiptStoragePath) =>
+            services.transactionRepository.createTransaction({
+              ...input,
+              fields: {
+                ...input.fields,
+                receipt_storage_path: receiptStoragePath,
+              },
+            }),
+        });
+        return outcome.result;
+      },
+    }),
     [draftReceipt, profile, services.receiptStorage, services.transactionRepository],
   );
 
@@ -545,12 +609,24 @@ function AuthenticatedShell({ services, role, isOnline }: AuthenticatedShellProp
         ) : null}
 
         {effectiveTab === 'record' ? (
-          <TreasurerManualEntryScreen
+          <TreasurerRecordFlowScreen
             key={recordFormKey}
-            repository={services.transactionRepository}
             profile={profile}
             isOnline={isOnline}
-            initialValues={prefillValues}
+            apiBaseUrl={config.apiBaseUrl}
+            accessToken={accessToken}
+            draftsRepo={services.draftsRepo}
+            fileStore={services.fileStore}
+            fileSystem={services.fileSystem}
+            audioRecorder={services.audioRecorder}
+            audioCopier={services.audioCopier}
+            audioPlayer={services.audioPlayer}
+            voiceStorage={services.voiceStorage}
+            previewRpcClient={services.previewRpcClient}
+            previewTransactionCreator={previewTransactionCreator}
+            transactionRepository={services.transactionRepository}
+            initialMode={recordInitialMode}
+            initialManualValues={prefillValues}
             receiptStoragePath={draftReceipt?.uploadedStoragePath ?? null}
             localReceiptUri={draftReceipt?.uri ?? null}
             onSubmitOnline={handleSubmitOnlineWithReceipt}
@@ -608,7 +684,14 @@ function AuthenticatedShell({ services, role, isOnline }: AuthenticatedShellProp
       <RoleTabs
         role={role}
         activeTab={effectiveTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          if (tab === 'record' && recordInitialMode !== 'home') {
+            setRecordInitialMode('home');
+            setPrefillValues(undefined);
+            setRecordFormKey((prev) => prev + 1);
+          }
+          setActiveTab(tab);
+        }}
         testID="app-role-tabs"
       />
 
@@ -715,6 +798,7 @@ function AppContent({ config, services }: AppContentProps) {
     if (status === 'authenticated' && profile !== null && isActiveUserRole(profile.role)) {
       return (
         <AuthenticatedShell
+          config={config}
           services={services}
           role={profile.role as ActiveUserRole}
           isOnline={isOnline}
@@ -796,14 +880,20 @@ export default function App() {
           isOnline: checkIsOnline,
         });
 
+        const draftsRepo = new PendingDraftsRepository(executor);
+
         const transactionRepository = new TransactionRepository({
           client: adaptSupabaseTransactionClient(supabaseClient),
           storage,
-          drafts: new PendingDraftsRepository(executor),
+          drafts: draftsRepo,
           isOnline: checkIsOnline,
         });
 
         const receiptStorage = createSupabaseReceiptStoragePort(supabaseClient);
+        const voiceStorage = createSupabaseVoiceStoragePort(supabaseClient);
+        const previewRpcClient: SupabaseAiPreviewRpcClient = {
+          rpc: (fn, args) => supabaseClient.rpc(fn, args),
+        };
         const attachReceiptRpc = createSupabaseAttachReceiptRpcClient({
           rpc: async (fn, params) => {
             const response = await supabaseClient.rpc(fn, params);
@@ -826,12 +916,18 @@ export default function App() {
             storage,
             fileStore,
             fileSystem,
+            draftsRepo,
             authController,
             readRepository,
             transactionRepository,
             receiptStorage,
+            voiceStorage,
+            previewRpcClient,
             attachReceiptRpc,
             undoFlagClient,
+            audioRecorder: new ExpoAudioRecorderPort(),
+            audioCopier: new ExpoAudioFileCopierPort(),
+            audioPlayer: new ExpoAudioPlayerPort(),
             imagePicker: new ExpoImagePickerPort(),
             imageManipulator: new ExpoImageManipulatorPort(),
             fileDownloader: new ExpoFileDownloaderPort(),
